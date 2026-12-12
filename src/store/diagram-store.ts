@@ -15,8 +15,8 @@ import type {
   Table,
   Column,
   RelationType,
-  ReferentialAction,
   ValidationIssue,
+  DatabaseType,
 } from '@/types';
 import {
   createDiagram,
@@ -28,7 +28,8 @@ import {
   createJunctionTable,
 } from '@/utils/factories';
 import { validateDiagram } from '@/utils/validation';
-import { STORAGE_KEY, NODE_DEFAULT_WIDTH } from '@/constants';
+import { canAutoIncrement, foreignKeyType, getDialect } from '@/utils/dialects';
+import { STORAGE_KEY } from '@/constants';
 
 interface HistorySnapshot {
   diagrams: Diagram[];
@@ -49,6 +50,7 @@ interface DiagramStore {
   clearLastCreatedEdgeId: () => void;
   selectDiagram: (id: string) => void;
   renameDiagram: (id: string, name: string) => void;
+  setDatabaseType: (databaseType: DatabaseType) => void;
   deleteDiagram: (id: string) => void;
   duplicateDiagram: (id: string) => void;
   loadDiagram: (diagram: Diagram) => void;
@@ -67,6 +69,7 @@ interface DiagramStore {
   addColumn: (tableId: string) => void;
   updateColumn: (tableId: string, columnId: string, updates: Partial<Column>) => void;
   deleteColumn: (tableId: string, columnId: string) => void;
+  duplicateColumn: (tableId: string, columnId: string) => void;
   reorderColumns: (tableId: string, fromIndex: number, toIndex: number) => void;
 
   createRelationshipBetweenTables: (sourceTableId: string, targetTableId: string, type?: RelationType) => void;
@@ -143,6 +146,13 @@ export const useDiagramStore = create<DiagramStore>()(
             ),
           })),
 
+        // Only retargets the diagram: existing types and schemas are the user's to convert.
+        setDatabaseType: (databaseType) =>
+          set((state) => ({
+            ...pushHistory(state, null),
+            ...updateActive(state, (d) => ({ ...d, databaseType })),
+          })),
+
         deleteDiagram: (id) =>
           set((state) => {
             const filtered = state.diagrams.filter((d) => d.id !== id);
@@ -205,7 +215,7 @@ export const useDiagramStore = create<DiagramStore>()(
               ...updateActive(state, (d) => ({
                 ...d,
                 nodes: applyNodeChanges(changes, d.nodes),
-              })),
+              }), !changes.every(isPassiveChange)),
             };
           });
         },
@@ -218,7 +228,7 @@ export const useDiagramStore = create<DiagramStore>()(
               ...updateActive(state, (d) => ({
                 ...d,
                 edges: applyEdgeChanges(changes, d.edges),
-              })),
+              }), !changes.every(isPassiveChange)),
             };
           });
         },
@@ -239,7 +249,7 @@ export const useDiagramStore = create<DiagramStore>()(
           set((state) => ({
             ...pushHistory(state, null),
             ...updateActive(state, (d) => {
-              const table = createTable(name ?? `table_${d.nodes.length + 1}`, d.nodes.length);
+              const table = createTable(name ?? `table_${d.nodes.length + 1}`, getDialect(d));
               const node = createTableNode(table, snap(position ?? randomPosition(), d.settings.gridSize));
               return { ...d, nodes: [...d.nodes, node] };
             }),
@@ -277,7 +287,8 @@ export const useDiagramStore = create<DiagramStore>()(
             ...updateActive(state, (d) => {
               const node = d.nodes.find((n) => n.id === tableId);
               if (!node) return d;
-              const newTable = createTable(`${node.data.table.name}_copy`, d.nodes.length, node.data.table.schema);
+              const newTable = createTable(`${node.data.table.name}_copy`, getDialect(d));
+              newTable.schema = node.data.table.schema;
               newTable.color = node.data.table.color;
               newTable.columns = node.data.table.columns.map((c) => ({ ...createColumn(), ...c, id: createColumn().id }));
               const newNode = createTableNode(newTable, {
@@ -296,7 +307,7 @@ export const useDiagramStore = create<DiagramStore>()(
               ...d,
               nodes: d.nodes.map((n) =>
                 n.id === tableId
-                  ? { ...n, data: { ...n.data, table: { ...n.data.table, columns: [...n.data.table.columns, createColumn()] } } }
+                  ? { ...n, data: { ...n.data, table: { ...n.data.table, columns: [...n.data.table.columns, createColumn(undefined, getDialect(d))] } } }
                   : n
               ),
             })),
@@ -341,6 +352,34 @@ export const useDiagramStore = create<DiagramStore>()(
                   : n
               ),
               edges: d.edges.filter((e) => e.data?.sourceColumnId !== columnId && e.data?.targetColumnId !== columnId),
+            })),
+          }));
+        },
+
+        duplicateColumn: (tableId, columnId) => {
+          set((state) => ({
+            ...pushHistory(state, null),
+            ...updateActive(state, (d) => ({
+              ...d,
+              nodes: d.nodes.map((n) => {
+                if (n.id !== tableId) return n;
+                const columns = [...n.data.table.columns];
+                const index = columns.findIndex((c) => c.id === columnId);
+                if (index === -1) return n;
+                // eslint-disable-next-line @typescript-eslint/no-unused-vars
+                const { id: _id, ...source } = columns[index];
+                // The copy is a plain column: a second PK or a dangling FK reference would be invalid.
+                const copy = createColumn({
+                  ...source,
+                  name: `${source.name}_copy`,
+                  isPrimaryKey: false,
+                  isAutoIncrement: false,
+                  isForeignKey: false,
+                  references: undefined,
+                });
+                columns.splice(index + 1, 0, copy);
+                return { ...n, data: { ...n.data, table: { ...n.data.table, columns } } };
+              }),
             })),
           }));
         },
@@ -469,12 +508,19 @@ function pushHistory(state: DiagramStore, key: string | null): Partial<DiagramSt
   };
 }
 
-function updateActive(state: DiagramStore, mutator: (d: Diagram) => Diagram): Partial<DiagramStore> {
+/** Changes React Flow reports on its own (measuring a table, selecting it) rather than edits. */
+function isPassiveChange(change: { type: string }): boolean {
+  return change.type === 'dimensions' || change.type === 'select';
+}
+
+/** `updatedAt` only moves on real edits, so opening a diagram or
+ *  selecting a table doesn't show it as just saved. */
+function updateActive(state: DiagramStore, mutator: (d: Diagram) => Diagram, isEdit = true): Partial<DiagramStore> {
   if (!state.activeDiagramId) return {};
   return {
     diagrams: state.diagrams.map((d) =>
       d.id === state.activeDiagramId
-        ? { ...mutator(normalizeDiagram(d)), updatedAt: new Date().toISOString() }
+        ? { ...mutator(normalizeDiagram(d)), ...(isEdit && { updatedAt: new Date().toISOString() }) }
         : normalizeDiagram(d)
     ),
   };
@@ -532,7 +578,7 @@ function linkExistingForeignKey(
 
   const updatedChild = normalizeColumn({
     ...childColumn,
-    type: parentColumn.type, // sync type to match parent PK
+    type: foreignKeyType(getDialect(diagram), parentColumn.type), // sync type to match parent PK
     isForeignKey: true,
     references: { tableId: parentTableId, columnId: parentColumnId },
   });
@@ -603,14 +649,14 @@ function createRelationshipBetweenTables(
   if (explicitTarget) {
     targetColumn = normalizeColumn({
       ...explicitTarget,
-      type: sourcePk.type,
+      type: foreignKeyType(getDialect(diagram), sourcePk.type),
       isForeignKey: true,
       isNullable: type === 'one-to-one' ? false : explicitTarget.isNullable,
       isUnique: type === 'one-to-one' ? true : explicitTarget.isUnique,
       references: { tableId: sourceTable.id, columnId: sourcePk.id },
     });
   } else {
-    targetColumn = createForeignKeyColumn(sourceTable, sourcePk);
+    targetColumn = createForeignKeyColumn(sourceTable, sourcePk, getDialect(diagram));
     targetColumns = [...targetColumns, targetColumn];
   }
 
@@ -643,7 +689,7 @@ function convertEdgeToJunctionTable(diagram: Diagram, edgeId: string): Diagram {
   const rightPk = rightNode.data.table.columns.find((column) => column.id === edge.data!.targetColumnId) ?? primaryKey(rightNode.data.table);
   if (!leftPk || !rightPk) return diagram;
 
-  const junctionTable = createJunctionTable(leftNode.data.table, leftPk, rightNode.data.table, rightPk, diagram.nodes.length);
+  const junctionTable = createJunctionTable(leftNode.data.table, leftPk, rightNode.data.table, rightPk, getDialect(diagram));
   const junctionNode = createTableNode(junctionTable, {
     x: (leftNode.position.x + rightNode.position.x) / 2,
     y: (leftNode.position.y + rightNode.position.y) / 2 + 180,
@@ -688,7 +734,7 @@ function normalizeColumn(column: Column): Column {
     ...column,
     isNullable: column.isPrimaryKey ? false : column.isNullable,
     isUnique: column.isPrimaryKey ? true : column.isUnique,
-    isAutoIncrement: column.isAutoIncrement && column.isPrimaryKey && ['INT', 'BIGINT', 'SMALLINT', 'TINYINT'].includes(column.type),
+    isAutoIncrement: column.isAutoIncrement && column.isPrimaryKey && canAutoIncrement(column.type),
   };
 }
 
@@ -723,7 +769,7 @@ function hierarchicalAutoLayout(diagram: Diagram): Diagram {
 
   const NODE_W = 320;
   const nodeMap = new Map(nodes.map(n => [n.id, n]));
-  const nodeH = (id: string) => 56 + (nodeMap.get(id)?.data.table.columns.length ?? 4) * 30;
+  const nodeH = (id: string) => 44 + (nodeMap.get(id)?.data.table.columns.length ?? 4) * 25;
   const gridSize = diagram.settings?.gridSize ?? 20;
 
   const g = new dagre.graphlib.Graph();

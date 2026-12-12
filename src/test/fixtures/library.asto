@@ -1,0 +1,263 @@
+{
+  "version": "1.2",
+  "diagram": {
+    "id": "fixture",
+    "name": "Library",
+    "createdAt": "2026-01-01T00:00:00.000Z",
+    "updatedAt": "2026-01-01T00:00:00.000Z",
+    "nodes": [
+      {
+        "id": "author",
+        "type": "tableNode",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "data": {
+          "table": {
+            "id": "author",
+            "name": "authors",
+            "schema": "dbo",
+            "color": "#3b82f6",
+            "columns": [
+              {
+                "id": "a1",
+                "name": "author_id",
+                "type": "INT",
+                "isPrimaryKey": true,
+                "isForeignKey": false,
+                "isNullable": false,
+                "isUnique": true,
+                "isAutoIncrement": true
+              },
+              {
+                "id": "a2",
+                "name": "full_name",
+                "type": "NVARCHAR(120)",
+                "isPrimaryKey": false,
+                "isForeignKey": false,
+                "isNullable": false,
+                "isUnique": false,
+                "isAutoIncrement": false
+              },
+              {
+                "id": "a3",
+                "name": "email",
+                "type": "VARCHAR(255)",
+                "isPrimaryKey": false,
+                "isForeignKey": false,
+                "isNullable": true,
+                "isUnique": true,
+                "isAutoIncrement": false
+              },
+              {
+                "id": "a4",
+                "name": "is_active",
+                "type": "BIT",
+                "isPrimaryKey": false,
+                "isForeignKey": false,
+                "isNullable": false,
+                "isUnique": false,
+                "isAutoIncrement": false,
+                "defaultValue": "true"
+              },
+              {
+                "id": "a5",
+                "name": "code",
+                "type": "VARCHAR(10)",
+                "isPrimaryKey": false,
+                "isForeignKey": false,
+                "isNullable": false,
+                "isUnique": false,
+                "isAutoIncrement": false,
+                "defaultValue": "007"
+              },
+              {
+                "id": "a6",
+                "name": "created_at",
+                "type": "DATETIME2",
+                "isPrimaryKey": false,
+                "isForeignKey": false,
+                "isNullable": false,
+                "isUnique": false,
+                "isAutoIncrement": false,
+                "defaultValue": "getdate()"
+              }
+            ],
+            "comment": "People who write"
+          }
+        }
+      },
+      {
+        "id": "book",
+        "type": "tableNode",
+        "position": {
+          "x": 400,
+          "y": 0
+        },
+        "data": {
+          "table": {
+            "id": "book",
+            "name": "books",
+            "schema": "dbo",
+            "color": "#3b82f6",
+            "columns": [
+              {
+                "id": "b1",
+                "name": "book_id",
+                "type": "BIGINT",
+                "isPrimaryKey": true,
+                "isForeignKey": false,
+                "isNullable": false,
+                "isUnique": true,
+                "isAutoIncrement": true
+              },
+              {
+                "id": "b2",
+                "name": "author_id",
+                "type": "INT",
+                "isPrimaryKey": false,
+                "isForeignKey": true,
+                "isNullable": false,
+                "isUnique": false,
+                "isAutoIncrement": false,
+                "references": {
+                  "tableId": "author",
+                  "columnId": "a1"
+                }
+              },
+              {
+                "id": "b3",
+                "name": "title",
+                "type": "NVARCHAR(MAX)",
+                "isPrimaryKey": false,
+                "isForeignKey": false,
+                "isNullable": false,
+                "isUnique": false,
+                "isAutoIncrement": false,
+                "comment": "Full title"
+              },
+              {
+                "id": "b4",
+                "name": "price",
+                "type": "DECIMAL(10,2)",
+                "isPrimaryKey": false,
+                "isForeignKey": false,
+                "isNullable": false,
+                "isUnique": false,
+                "isAutoIncrement": false,
+                "defaultValue": "9.90"
+              },
+              {
+                "id": "b5",
+                "name": "published_on",
+                "type": "DATE",
+                "isPrimaryKey": false,
+                "isForeignKey": false,
+                "isNullable": true,
+                "isUnique": false,
+                "isAutoIncrement": false,
+                "defaultValue": "2024-01-01"
+              },
+              {
+                "id": "b6",
+                "name": "owner",
+                "type": "VARCHAR(50)",
+                "isPrimaryKey": false,
+                "isForeignKey": false,
+                "isNullable": false,
+                "isUnique": false,
+                "isAutoIncrement": false,
+                "defaultValue": "O'Neil"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "id": "review",
+        "type": "tableNode",
+        "position": {
+          "x": 800,
+          "y": 0
+        },
+        "data": {
+          "table": {
+            "id": "review",
+            "name": "reviews",
+            "schema": "dbo",
+            "color": "#3b82f6",
+            "columns": [
+              {
+                "id": "r1",
+                "name": "review_id",
+                "type": "UNIQUEIDENTIFIER",
+                "isPrimaryKey": true,
+                "isForeignKey": false,
+                "isNullable": false,
+                "isUnique": true,
+                "isAutoIncrement": false,
+                "defaultValue": "NEWID()"
+              },
+              {
+                "id": "r2",
+                "name": "book_id",
+                "type": "BIGINT",
+                "isPrimaryKey": false,
+                "isForeignKey": true,
+                "isNullable": true,
+                "isUnique": false,
+                "isAutoIncrement": false,
+                "references": {
+                  "tableId": "book",
+                  "columnId": "b1"
+                }
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e1",
+        "source": "author",
+        "target": "book",
+        "sourceHandle": "a1-source",
+        "targetHandle": "b2-target",
+        "type": "relationEdge",
+        "data": {
+          "type": "one-to-many",
+          "sourceColumnId": "a1",
+          "targetColumnId": "b2",
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "label": "fk_books_authors"
+        }
+      },
+      {
+        "id": "e2",
+        "source": "book",
+        "target": "review",
+        "sourceHandle": "b1-source",
+        "targetHandle": "r2-target",
+        "type": "relationEdge",
+        "data": {
+          "type": "one-to-many",
+          "sourceColumnId": "b1",
+          "targetColumnId": "r2",
+          "onDelete": "SET NULL",
+          "onUpdate": "RESTRICT"
+        }
+      }
+    ],
+    "settings": {
+      "showDataTypes": true,
+      "showConstraints": true,
+      "showRelationLabels": true,
+      "showForeignKeyColumns": true,
+      "snapToGrid": true,
+      "gridSize": 20
+    }
+  }
+}

@@ -36,6 +36,7 @@ import {
   DialogDescription,
 } from '@/components/UI/dialog';
 import { useDiagramStore, useUIStore } from '@/store';
+import { useDialect } from '@/hooks/use-dialect';
 import {
   exportDiagramAsJSON,
   importDiagramFromJSON,
@@ -63,6 +64,7 @@ export function Toolbar() {
   const loadDiagram = useDiagramStore((s) => s.loadDiagram);
   const getActiveDiagram = useDiagramStore((s) => s.getActiveDiagram);
   const autoLayout = useDiagramStore((s) => s.autoLayout);
+  const dialect = useDialect();
   const undo = useDiagramStore((s) => s.undo);
   const redo = useDiagramStore((s) => s.redo);
   const canUndo = useDiagramStore((s) => s.history.past.length > 0);
@@ -86,7 +88,7 @@ export function Toolbar() {
     if (!diagram) return;
     const sql = generateSQL(diagram);
     downloadFile(sql, `${slugify(diagram.name)}.sql`, 'text/plain');
-    toast.success('T-SQL script exported');
+    toast.success(`${dialect.sqlLabel} script exported`);
   };
 
   const handleViewSQL = () => {
@@ -157,8 +159,8 @@ export function Toolbar() {
   const codePreview = codeTab === 'sql' ? sqlPreview : dbmlPreview;
 
   return (
-    <header className="h-12 border-b border-border bg-card/60 backdrop-blur-sm flex items-center justify-between px-3 flex-shrink-0">
-      {/* Left actions */}
+    <header className="h-10 border-b border-border bg-card/60 backdrop-blur-sm flex items-center justify-between px-2 flex-shrink-0">
+      {/* Left actions: create -> edit history -> arrange -> generate/export */}
       <div className="flex items-center gap-1">
         <Tooltip>
           <TooltipTrigger asChild>
@@ -166,7 +168,7 @@ export function Toolbar() {
               variant="ghost"
               size="sm"
               onClick={() => addTable()}
-              className="h-8 gap-1.5"
+              className="h-6 gap-1.5 px-2.5"
             >
               <Plus className="w-3.5 h-3.5" />
               <span className="text-xs">New Table</span>
@@ -175,11 +177,11 @@ export function Toolbar() {
           <TooltipContent>Create new table (⌘N)</TooltipContent>
         </Tooltip>
 
-        <div className="w-px h-5 bg-border mx-1" />
+        <div className="w-px h-4 bg-border mx-1" />
 
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button variant="ghost" size="icon" onClick={undo} disabled={!canUndo} className="h-8 w-8">
+            <Button variant="ghost" size="icon" onClick={undo} disabled={!canUndo} className="h-6 w-6">
               <Undo2 className="w-3.5 h-3.5" />
             </Button>
           </TooltipTrigger>
@@ -187,14 +189,14 @@ export function Toolbar() {
         </Tooltip>
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button variant="ghost" size="icon" onClick={redo} disabled={!canRedo} className="h-8 w-8">
+            <Button variant="ghost" size="icon" onClick={redo} disabled={!canRedo} className="h-6 w-6">
               <Redo2 className="w-3.5 h-3.5" />
             </Button>
           </TooltipTrigger>
           <TooltipContent>Redo (⌘⇧Z)</TooltipContent>
         </Tooltip>
 
-        <div className="w-px h-5 bg-border mx-1" />
+        <div className="w-px h-4 bg-border mx-1" />
 
         <Tooltip>
           <TooltipTrigger asChild>
@@ -207,7 +209,7 @@ export function Toolbar() {
                   getFlowInstance()?.fitView({ padding: 0.04, maxZoom: 2, duration: 400 });
                 }, 50);
               }}
-              className="h-8 gap-1.5"
+              className="h-6 gap-1.5 px-2.5"
             >
               <LayoutGrid className="w-3.5 h-3.5" />
               <span className="text-xs">Auto layout</span>
@@ -222,7 +224,7 @@ export function Toolbar() {
               variant="ghost"
               size="sm"
               onClick={() => getFlowInstance()?.fitView({ padding: 0.04, maxZoom: 2, duration: 400 })}
-              className="h-8 gap-1.5"
+              className="h-6 gap-1.5 px-2.5"
             >
               <Maximize2 className="w-3.5 h-3.5" />
               <span className="text-xs">Fit view</span>
@@ -231,14 +233,14 @@ export function Toolbar() {
           <TooltipContent>Zoom to fit all tables — keeps their current positions</TooltipContent>
         </Tooltip>
 
-        <div className="w-px h-5 bg-border mx-1" />
+        <div className="w-px h-4 bg-border mx-1" />
 
         {/* Open dropdown: project file / DBML import */}
         <DropdownMenu>
           <Tooltip>
             <TooltipTrigger asChild>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="sm" className="h-8 gap-1.5">
+                <Button variant="ghost" size="sm" className="h-6 gap-1.5 px-2.5">
                   <FolderOpen className="w-3.5 h-3.5" />
                   <span className="text-xs">Open</span>
                 </Button>
@@ -263,7 +265,7 @@ export function Toolbar() {
           <Tooltip>
             <TooltipTrigger asChild>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="sm" className="h-8 gap-1.5">
+                <Button variant="ghost" size="sm" className="h-6 gap-1.5 px-2.5">
                   <Save className="w-3.5 h-3.5" />
                   <span className="text-xs">Save</span>
                 </Button>
@@ -289,13 +291,13 @@ export function Toolbar() {
               variant="ghost"
               size="sm"
               onClick={handleViewSQL}
-              className="h-8 gap-1.5"
+              className="h-6 gap-1.5 px-2.5"
             >
               <FileCode className="w-3.5 h-3.5" />
               <span className="text-xs">SQL Preview</span>
             </Button>
           </TooltipTrigger>
-          <TooltipContent>Preview generated T-SQL</TooltipContent>
+          <TooltipContent>Preview generated {dialect.sqlLabel}</TooltipContent>
         </Tooltip>
 
         <Tooltip>
@@ -304,7 +306,7 @@ export function Toolbar() {
               variant="ghost"
               size="sm"
               onClick={handleViewDBML}
-              className="h-8 gap-1.5"
+              className="h-6 gap-1.5 px-2.5"
             >
               <Braces className="w-3.5 h-3.5" />
               <span className="text-xs">DBML</span>
@@ -327,7 +329,7 @@ export function Toolbar() {
       <div className="flex items-center gap-1">
         <SavedIndicator updatedAt={activeDiagram?.updatedAt} />
 
-        <div className="w-px h-5 bg-border mx-1" />
+        <div className="w-px h-4 bg-border mx-1" />
 
         <Tooltip>
           <TooltipTrigger asChild>
@@ -335,7 +337,7 @@ export function Toolbar() {
               variant="ghost"
               size="sm"
               onClick={() => setCommandPaletteOpen(true)}
-              className="h-8 gap-1.5 text-muted-foreground"
+              className="h-6 gap-1.5 px-2.5 text-muted-foreground"
             >
               <Search className="w-3.5 h-3.5" />
               <kbd className="text-[10px] font-mono px-1 py-0.5 rounded border border-border bg-muted">⌘K</kbd>
@@ -350,7 +352,7 @@ export function Toolbar() {
               variant="ghost"
               size="icon"
               onClick={() => setShortcutsOpen(true)}
-              className="h-8 w-8"
+              className="h-6 w-6"
             >
               <Keyboard className="w-3.5 h-3.5" />
             </Button>
@@ -364,7 +366,7 @@ export function Toolbar() {
               variant="ghost"
               size="icon"
               onClick={toggleTheme}
-              className="h-8 w-8"
+              className="h-6 w-6"
             >
               {theme === 'dark' ? (
                 <Sun className="w-3.5 h-3.5" />
@@ -377,14 +379,14 @@ export function Toolbar() {
         </Tooltip>
       </div>
 
-      {/* Code Preview Dialog: T-SQL / DBML */}
+      {/* Code Preview Dialog: SQL / DBML */}
       <Dialog open={sqlOpen} onOpenChange={setSqlOpen}>
         <DialogContent className="max-w-3xl max-h-[80vh] flex flex-col">
           <DialogHeader>
-            <DialogTitle>{codeTab === 'sql' ? 'T-SQL Preview' : 'DBML Preview'}</DialogTitle>
+            <DialogTitle>{codeTab === 'sql' ? `${dialect.sqlLabel} Preview` : 'DBML Preview'}</DialogTitle>
             <DialogDescription>
               {codeTab === 'sql'
-                ? 'Generated DDL from your diagram. Compatible with Microsoft SQL Server.'
+                ? `Generated DDL from your diagram. Compatible with ${dialect.productName}.`
                 : 'Generated DBML — paste it into dbdiagram.io, or share it as documentation.'}
             </DialogDescription>
           </DialogHeader>
@@ -393,7 +395,7 @@ export function Toolbar() {
               onClick={() => setCodeTab('sql')}
               className={cn('px-2.5 py-1 text-xs rounded-md font-mono', codeTab === 'sql' ? 'bg-accent text-accent-foreground' : 'text-muted-foreground hover:bg-accent/50')}
             >
-              T-SQL
+              {dialect.sqlLabel}
             </button>
             <button
               onClick={() => setCodeTab('dbml')}
@@ -403,7 +405,9 @@ export function Toolbar() {
             </button>
           </div>
           <pre className="flex-1 overflow-auto bg-muted rounded-lg p-4 text-xs font-mono leading-relaxed">
-            <code>{codePreview}</code>
+            {/* VS Code's webview default styles give every <code> its own background, padding
+                and font, which striped each line of the preview; reset them to inherit the <pre>. */}
+            <code className="bg-transparent p-0 rounded-none font-mono [color:inherit]">{codePreview}</code>
           </pre>
           <div className="flex justify-end gap-2">
             <Button

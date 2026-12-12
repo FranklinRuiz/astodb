@@ -1,74 +1,10 @@
 import type { Node, Edge } from '@xyflow/react';
 
-// Free-form SQL Server type string — user can type any valid T-SQL type.
-// DATA_TYPES is the suggestion list shown in the combobox.
-export type DataType = string;
+/** Databases a diagram can target. Each one has its dialect in utils/dialects. */
+export type DatabaseType = 'sqlserver' | 'postgresql' | 'mysql';
 
-export const DATA_TYPES: string[] = [
-  // Integer
-  'INT',
-  'BIGINT',
-  'SMALLINT',
-  'TINYINT',
-  // Boolean
-  'BIT',
-  // Exact numeric
-  'DECIMAL(10,2)',
-  'DECIMAL(18,0)',
-  'DECIMAL(18,4)',
-  'DECIMAL(8,2)',
-  'NUMERIC(10,2)',
-  'NUMERIC(18,0)',
-  // Money
-  'MONEY',
-  'SMALLMONEY',
-  // Floating point
-  'FLOAT',
-  'REAL',
-  // Unicode string
-  'NVARCHAR(50)',
-  'NVARCHAR(100)',
-  'NVARCHAR(255)',
-  'NVARCHAR(500)',
-  'NVARCHAR(MAX)',
-  // ASCII string
-  'VARCHAR(50)',
-  'VARCHAR(100)',
-  'VARCHAR(255)',
-  'VARCHAR(500)',
-  'VARCHAR(MAX)',
-  // Fixed-length char
-  'CHAR(1)',
-  'CHAR(10)',
-  'NCHAR(1)',
-  'NCHAR(10)',
-  // Date / time
-  'DATE',
-  'TIME',
-  'TIME(7)',
-  'DATETIME',
-  'DATETIME2',
-  'DATETIME2(7)',
-  'SMALLDATETIME',
-  'DATETIMEOFFSET',
-  'DATETIMEOFFSET(7)',
-  // Special
-  'UNIQUEIDENTIFIER',
-  'ROWVERSION',
-  'XML',
-  'SQL_VARIANT',
-  // Binary
-  'VARBINARY(MAX)',
-  'BINARY(16)',
-  // Spatial / hierarchy
-  'HIERARCHYID',
-  'GEOMETRY',
-  'GEOGRAPHY',
-  // Deprecated (kept for legacy compatibility)
-  'TEXT',
-  'NTEXT',
-  'IMAGE',
-];
+// Free-form type string: any type of the diagram's database, or one defined by the user.
+export type DataType = string;
 
 export const REFERENTIAL_ACTIONS = [
   'NO ACTION',
@@ -158,6 +94,8 @@ export interface DiagramSettings {
 export interface Diagram {
   id: string;
   name: string;
+  /** Absent in files saved before it existed, which are SQL Server. */
+  databaseType?: DatabaseType;
   createdAt: string;
   updatedAt: string;
   nodes: TableNode[];

@@ -1,6 +1,5 @@
-export const APP_NAME = 'astoDB';
-export const APP_TAGLINE = 'Visual SQL Server Modeler';
-export const APP_VERSION = '1.0.0';
+export const APP_NAME = 'asto';
+export const APP_TAGLINE = 'Visual Database Modeler';
 
 export const STORAGE_KEY = 'astodb-erd-workspace';
 export const THEME_KEY = 'astodb-theme';
@@ -22,4 +21,6 @@ export const DEFAULT_TABLE_COLOR = '#94a3b8';
 
 export const DEFAULT_VIEWPORT = { x: 0, y: 0, zoom: 1 };
 
-export const NODE_DEFAULT_WIDTH = 280;
+// Fitting a large diagram on open would zoom out until column text is unreadable; stop at 80%
+// and let the toolbar's Fit view show everything on demand.
+export const OPEN_FIT_VIEW = { padding: 0.2, minZoom: 0.8, maxZoom: 1 };

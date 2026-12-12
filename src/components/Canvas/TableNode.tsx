@@ -3,6 +3,7 @@ import { Handle, Position, useStore, type NodeProps } from '@xyflow/react';
 import { Key, Link2, Hash, Wand2, AlertTriangle, CircleAlert } from 'lucide-react';
 import type { TableNode as TableNodeType, Column } from '@/types';
 import { useDiagramStore, useUIStore } from '@/store';
+import { useDialect } from '@/hooks/use-dialect';
 import { cn } from '@/lib/utils';
 
 /** Below this zoom level, per-column type/badges hide (unreadable anyway) so the overview stays uncluttered. */
@@ -14,6 +15,9 @@ function TableNodeComponent({ data, selected, id }: NodeProps<TableNodeType>) {
   const addColumn = useDiagramStore((s) => s.addColumn);
   const updateTable = useDiagramStore((s) => s.updateTable);
   const isCompact = useStore((s) => s.transform[2] < COMPACT_ZOOM_THRESHOLD);
+
+  const dialect = useDialect();
+  const schema = table.schema ?? dialect.defaultSchema;
 
   const [editingName, setEditingName] = useState(false);
   const [nameValue, setNameValue] = useState(table.name);
@@ -58,20 +62,20 @@ function TableNodeComponent({ data, selected, id }: NodeProps<TableNodeType>) {
       <div
         onClick={() => selectTable(id)}
         className={cn(
-          'rounded-lg overflow-hidden bg-card text-card-foreground shadow-sm border transition-all',
+          'rounded-[5px] overflow-hidden bg-card text-card-foreground shadow-sm dark:shadow-lg dark:shadow-black/40 border transition-all',
           selected
-            ? 'border-primary/50 shadow-md ring-1 ring-primary/10'
-            : 'border-border hover:border-foreground/30 hover:shadow-md',
+            ? 'border-primary/50 shadow-md dark:shadow-black/50 ring-1 ring-primary/10'
+            : 'border-border hover:border-foreground/30 hover:shadow-md dark:hover:shadow-black/50',
           validationLevel === 'error' && 'ring-2 ring-destructive/40 border-destructive/70',
           validationLevel === 'warning' && 'ring-2 ring-amber-400/40 border-amber-400/70',
         )}
       >
         {/* ── Table header ── */}
         <div
-          className="px-3 py-2.5 border-b border-border flex items-center gap-2 relative"
+          className="px-3 py-1.5 border-b border-border flex items-center gap-2 relative"
           style={{ background: `linear-gradient(135deg, ${table.color}1f, transparent 65%)` }}
         >
-          <div className="w-1 h-6 rounded-sm flex-shrink-0" style={{ backgroundColor: table.color }} />
+          <div className="w-1 h-5 rounded-sm flex-shrink-0" style={{ backgroundColor: table.color }} />
 
           <div className="flex-1 min-w-0">
             {editingName ? (
@@ -86,15 +90,15 @@ function TableNodeComponent({ data, selected, id }: NodeProps<TableNodeType>) {
                   if (e.key === 'Escape') { setNameValue(table.name); setEditingName(false); }
                 }}
                 onClick={(e) => e.stopPropagation()}
-                className="nodrag w-full font-mono font-semibold text-sm tracking-tight bg-background border border-primary/50 rounded px-1 -mx-1 outline-none"
+                className="nodrag w-full font-sans font-semibold text-[15px] bg-background border border-primary/50 rounded px-1 -mx-1 outline-none"
               />
             ) : (
               <h3
                 onDoubleClick={(e) => { e.stopPropagation(); setEditingName(true); }}
-                className="font-mono font-semibold text-sm tracking-tight truncate cursor-text"
+                className="font-sans font-semibold text-[15px] leading-5 truncate cursor-text"
                 title="Double-click to rename"
               >
-                <span className="font-normal text-muted-foreground">{table.schema ?? 'dbo'}.</span>{table.name}
+                {schema && <span className="font-normal text-muted-foreground">{schema}.</span>}{table.name}
               </h3>
             )}
           </div>
@@ -105,11 +109,11 @@ function TableNodeComponent({ data, selected, id }: NodeProps<TableNodeType>) {
             <button
               title="Add column"
               onClick={(e) => { e.stopPropagation(); addColumn(id); }}
-              className="opacity-0 group-hover:opacity-100 w-6 h-6 rounded hover:bg-foreground/10 grid place-items-center transition-opacity"
+              className="opacity-0 group-hover:opacity-100 w-5 h-5 rounded hover:bg-foreground/10 grid place-items-center transition-opacity"
             >
               <Wand2 className="w-3 h-3" />
             </button>
-            <span className="text-[10px] uppercase tracking-wider text-muted-foreground font-mono">
+            <span className="text-[11px] text-muted-foreground font-mono">
               {table.columns.length}
             </span>
           </div>
@@ -147,7 +151,7 @@ function ColumnRow({ column, tableId, compact }: { column: Column; tableId: stri
   };
 
   return (
-    <div className="relative grid grid-cols-[18px_1fr_auto_86px] items-center gap-1.5 px-3 py-1.5 text-xs hover:bg-accent/40 transition-colors group/col">
+    <div className="relative grid grid-cols-[18px_1fr_auto_86px] items-center gap-2 px-3 py-[3px] first:pt-[4px] text-[13px] leading-[18px] hover:bg-accent/40 transition-colors group/col">
 
       {/* Source handle */}
       <Handle
@@ -200,14 +204,16 @@ function ColumnRow({ column, tableId, compact }: { column: Column; tableId: stri
             if (e.key === 'Escape') { setValue(column.name); setEditing(false); }
           }}
           onClick={(e) => e.stopPropagation()}
-          className="nodrag w-full font-mono text-xs bg-background border border-primary/40 rounded px-1 -mx-1 outline-none"
+          className="nodrag w-full font-sans text-[13px] bg-background border border-primary/40 rounded px-1 -mx-1 outline-none"
         />
       ) : (
         <span
           onDoubleClick={(e) => { e.stopPropagation(); setEditing(true); }}
           title="Double-click to rename"
           className={cn(
-            'font-mono truncate text-foreground cursor-text',
+            // The line box centers Inter's capitals, while its x-height sits ~1px lower; a half-pixel
+            // lift splits the difference so lowercase and all-caps names both read as centered.
+            'font-sans truncate text-foreground cursor-text -translate-y-[0.5px]',
             column.isPrimaryKey && 'font-semibold',
           )}
         >
@@ -216,12 +222,12 @@ function ColumnRow({ column, tableId, compact }: { column: Column; tableId: stri
       )}
 
       {/* Data type — read only, hidden when zoomed far out (unreadable + adds noise) */}
-      <span className={cn('font-mono text-[10px] text-foreground/85 truncate', compact && 'invisible')}>
+      <span className={cn('font-mono text-[12px] lowercase text-foreground/65 truncate', compact && 'invisible')}>
         {column.type}
       </span>
 
       {/* Constraint badges */}
-      <div className={cn('flex items-center justify-end gap-1 text-[9px] font-mono uppercase tracking-wider', compact && 'invisible')}>
+      <div className={cn('flex items-center justify-end gap-1 text-[11px] font-mono font-medium uppercase', compact && 'invisible')}>
         {column.isPrimaryKey && <Badge tone="pk">PK</Badge>}
         {!column.isNullable && <Badge tone="nn">NN</Badge>}
         {column.isAutoIncrement && <Badge tone="ai">AI</Badge>}
@@ -264,7 +270,12 @@ function Badge({ children, tone }: { children: React.ReactNode; tone: 'pk' | 'fk
     ai: 'bg-violet-500/15 text-violet-600 dark:text-violet-400',
     uk: 'bg-pink-500/15 text-pink-600 dark:text-pink-400',
   }[tone];
-  return <span className={cn('rounded px-1 py-0.5', className)}>{children}</span>;
+  return (
+    <span className={cn('inline-flex items-center h-3.5 px-[3px] rounded-sm leading-none', className)}>
+      {/* Trim the line box to cap height so items-center centers the letters themselves, not the font's ascent/descent. */}
+      <span className="block [text-box:trim-both_cap_alphabetic]">{children}</span>
+    </span>
+  );
 }
 
 export const TableNode = memo(TableNodeComponent);

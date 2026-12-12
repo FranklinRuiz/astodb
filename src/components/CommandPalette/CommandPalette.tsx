@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { Dialog, DialogContent } from '@/components/UI/dialog';
 import { useDiagramStore, useUIStore } from '@/store';
+import { useDialect } from '@/hooks/use-dialect';
 import { generateSQL } from '@/utils/sql-generator';
 import { exportDiagramAsJSON, exportAsDocPNG, downloadFile } from '@/utils/export';
 import { getFlowInstance } from '@/utils/flowInstance';
@@ -52,6 +53,8 @@ export function CommandPalette() {
   const redo = useDiagramStore((s) => s.redo);
   const createNewDiagram = useDiagramStore((s) => s.createNewDiagram);
   const selectDiagram = useDiagramStore((s) => s.selectDiagram);
+
+  const { sqlLabel } = useDialect();
 
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -94,7 +97,7 @@ export function CommandPalette() {
       { id: 'undo', section: 'Actions', label: 'Undo', icon: <Undo2 className="w-3.5 h-3.5" />, run: () => undo() },
       { id: 'redo', section: 'Actions', label: 'Redo', icon: <Redo2 className="w-3.5 h-3.5" />, run: () => redo() },
       {
-        id: 'copy-sql', section: 'Actions', label: 'Copy T-SQL to clipboard', icon: <FileCode className="w-3.5 h-3.5" />,
+        id: 'copy-sql', section: 'Actions', label: `Copy ${sqlLabel} to clipboard`, icon: <FileCode className="w-3.5 h-3.5" />,
         run: () => {
           if (!diagram) return;
           navigator.clipboard.writeText(generateSQL(diagram));
@@ -102,11 +105,11 @@ export function CommandPalette() {
         },
       },
       {
-        id: 'export-sql', section: 'Actions', label: 'Export T-SQL script (.sql)', icon: <FileCode className="w-3.5 h-3.5" />,
+        id: 'export-sql', section: 'Actions', label: `Export ${sqlLabel} script (.sql)`, icon: <FileCode className="w-3.5 h-3.5" />,
         run: () => {
           if (!diagram) return;
           downloadFile(generateSQL(diagram), `${slugify(diagram.name)}.sql`, 'text/plain');
-          toast.success('T-SQL script exported');
+          toast.success(`${sqlLabel} script exported`);
         },
       },
       {
@@ -170,7 +173,7 @@ export function CommandPalette() {
 
     return list;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [getActiveDiagram, diagrams, activeDiagramId]);
+  }, [getActiveDiagram, diagrams, activeDiagramId, sqlLabel]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();

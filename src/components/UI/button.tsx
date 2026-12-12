@@ -19,10 +19,10 @@ const buttonVariants = cva(
         link: 'text-primary underline-offset-4 hover:underline',
       },
       size: {
-        default: 'h-9 px-4 py-2',
-        sm: 'h-8 rounded-md px-3 text-xs',
+        default: 'h-[26px] px-3 pb-0.5 text-xs',
+        sm: 'h-[26px] rounded-md px-3 pb-0.5 text-xs',
         lg: 'h-10 rounded-md px-6',
-        icon: 'h-9 w-9',
+        icon: 'h-[22px] w-[22px]',
       },
     },
     defaultVariants: {
@@ -52,4 +52,7 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
 );
 Button.displayName = 'Button';
 
+// buttonVariants is shared with other components (shadcn pattern); the only cost is a full
+// reload instead of a hot update when this file changes in dev.
+// eslint-disable-next-line react-refresh/only-export-components
 export { Button, buttonVariants };

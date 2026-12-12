@@ -1,12 +1,9 @@
-import type { Diagram, ValidationIssue, Table, Column } from '@/types';
-
-// SQL Server type families for FK compatibility checking
-const numericFamilies = ['INT', 'BIGINT', 'SMALLINT', 'TINYINT', 'DECIMAL', 'NUMERIC', 'FLOAT', 'REAL', 'MONEY', 'SMALLMONEY', 'BIT'];
-const textFamilies = ['VARCHAR', 'NVARCHAR', 'CHAR', 'NCHAR', 'TEXT', 'NTEXT'];
-const dateFamilies = ['DATE', 'DATETIME', 'DATETIME2', 'SMALLDATETIME', 'DATETIMEOFFSET', 'TIME'];
+import type { Diagram, ValidationIssue } from '@/types';
+import { areTypesCompatible, getDialect, isForeignType } from '@/utils/dialects';
 
 export function validateDiagram(diagram: Diagram): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
+  const dialect = getDialect(diagram);
   const tables = diagram.nodes.map((node) => node.data.table);
   const tableMap = new Map(tables.map((table) => [table.id, table]));
 
@@ -18,6 +15,19 @@ export function validateDiagram(diagram: Diagram): ValidationIssue[] {
         severity: 'warning',
         tableId: table.id,
         message: `Table "${table.name}" has no Primary Key (PK). Open the table, select the identifier column and toggle the key icon (PK).`,
+      });
+    }
+
+    // One warning per table, not per column: after switching database nearly all of them may differ.
+    const foreignTypes = table.columns.filter((column) => isForeignType(dialect, column.type));
+    if (foreignTypes.length > 0) {
+      const list = foreignTypes.slice(0, 3).map((column) => `"${column.name}" (${column.type})`).join(', ');
+      const rest = foreignTypes.length > 3 ? ` and ${foreignTypes.length - 3} more` : '';
+      issues.push({
+        id: `table-${table.id}-foreign-types`,
+        severity: 'warning',
+        tableId: table.id,
+        message: `Table "${table.name}" uses types that don't belong to ${dialect.label}: ${list}${rest}. Change them or pick another database for the diagram.`,
       });
     }
 
@@ -47,19 +57,19 @@ export function validateDiagram(diagram: Diagram): ValidationIssue[] {
 
       // Only "created_at" is flagged: it's almost always meant to be stamped once,
       // on insert, by the database. "updated_at" is frequently maintained by the
-      // application or a trigger instead (SQL Server has no ON UPDATE clause), so
-      // requiring a DEFAULT there produces false positives.
+      // application or a trigger instead, so requiring a DEFAULT there produces
+      // false positives.
       const normalizedName = column.name.trim().toLowerCase();
       if (
         normalizedName === 'created_at' &&
-        !(column.defaultValue && /getdate|sysdatetime|current_timestamp/i.test(column.defaultValue))
+        !(column.defaultValue && dialect.nowPattern.test(column.defaultValue))
       ) {
         issues.push({
           id: `col-${column.id}-missing-timestamp-default`,
           severity: 'warning',
           tableId: table.id,
           columnId: column.id,
-          message: `Column "${column.name}" in table "${table.name}" looks like a timestamp audit column but has no DEFAULT GETDATE(). Set a default so new rows get a timestamp automatically.`,
+          message: `Column "${column.name}" in table "${table.name}" looks like a timestamp audit column but has no DEFAULT ${dialect.nowSuggestion}. Set a default so new rows get a timestamp automatically.`,
         });
       }
 
@@ -122,7 +132,7 @@ export function validateDiagram(diagram: Diagram): ValidationIssue[] {
       });
     }
 
-    if (!areTypesCompatible(parentColumn, childColumn)) {
+    if (!areTypesCompatible(dialect, parentColumn.type, childColumn.type)) {
       issues.push({
         id: `edge-${edge.id}-type-mismatch`,
         severity: 'error',
@@ -142,12 +152,23 @@ export function validateDiagram(diagram: Diagram): ValidationIssue[] {
         edgeId: edge.id,
         tableId: child.id,
         columnId: childColumn.id,
-        message: `Relation "${edge.data.label ?? edge.id}" uses ${actions} SET NULL but "${child.name}.${childColumn.name}" is NOT NULL. SQL Server accepts the constraint but fails the first time a parent row is deleted/updated. Mark the column nullable or change the action to NO ACTION/CASCADE.`,
+        message: `Relation "${edge.data.label ?? edge.id}" uses ${actions} SET NULL but "${child.name}.${childColumn.name}" is NOT NULL. ${dialect.setNullOnNotNull} Mark the column nullable or change the action to NO ACTION/CASCADE.`,
+      });
+    }
+
+    if (dialect.rejectsSetDefault && (edge.data.onDelete === 'SET DEFAULT' || edge.data.onUpdate === 'SET DEFAULT')) {
+      issues.push({
+        id: `edge-${edge.id}-set-default`,
+        severity: 'error',
+        edgeId: edge.id,
+        tableId: child.id,
+        columnId: childColumn.id,
+        message: `Relation "${edge.data.label ?? edge.id}" uses SET DEFAULT, which ${dialect.label} (InnoDB) doesn't support on foreign keys. Change the action to NO ACTION, CASCADE or SET NULL.`,
       });
     }
   }
 
-  for (const { tableId, viaTableId } of findMultiCascadePaths(diagram)) {
+  for (const { tableId, viaTableId } of dialect.rejectsMultipleCascadePaths ? findMultiCascadePaths(diagram) : []) {
     const table = tableMap.get(tableId);
     const rootTable = tableMap.get(viaTableId);
     if (!table || !rootTable) continue;
@@ -155,7 +176,7 @@ export function validateDiagram(diagram: Diagram): ValidationIssue[] {
       id: `cascade-multipath-${viaTableId}-${tableId}`,
       severity: 'error',
       tableId: table.id,
-      message: `Table "${table.name}" is reachable from "${rootTable.name}" through more than one CASCADE path. SQL Server rejects this at CREATE/ALTER TABLE time ("may cause cycles or multiple cascade paths"). Change ON DELETE/UPDATE to NO ACTION on one of the paths.`,
+      message: `Table "${table.name}" is reachable from "${rootTable.name}" through more than one CASCADE path. ${dialect.label} rejects this at CREATE/ALTER TABLE time ("may cause cycles or multiple cascade paths"). Change ON DELETE/UPDATE to NO ACTION on one of the paths.`,
     });
   }
 
@@ -202,17 +223,4 @@ export function getTableValidationLevel(diagram: Diagram, tableId: string): 'err
   if (issues.some((issue) => issue.severity === 'error')) return 'error';
   if (issues.some((issue) => issue.severity === 'warning')) return 'warning';
   return 'ok';
-}
-
-function areTypesCompatible(parent: Column, child: Column): boolean {
-  if (parent.type === child.type) return true;
-  return family(parent.type) === family(child.type);
-}
-
-function family(type: string): string {
-  const upper = type.toUpperCase();
-  if (numericFamilies.some((item) => upper.startsWith(item))) return 'numeric';
-  if (textFamilies.some((item) => upper.startsWith(item))) return 'text';
-  if (dateFamilies.some((item) => upper.startsWith(item))) return 'date';
-  return upper;
 }

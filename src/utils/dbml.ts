@@ -1,61 +1,91 @@
 // Lightweight DBML (dbdiagram.io) <-> Diagram converter.
-// Supports the subset of DBML that maps onto astoDB's model: schema.table blocks,
+// Supports the subset of DBML that maps onto asto's model: schema.table blocks,
 // column attributes (pk, increment, not null, unique, default, note, inline ref),
 // composite PK via `indexes { (a, b) [pk] }`, and standalone `Ref:` relationship
 // statements with cardinality symbols (`>`, `<`, `-`) and delete/update actions.
 // It intentionally does not cover the full DBML grammar (enums, table groups,
 // `<>` many-to-many shorthand) since those have no equivalent in the diagram model.
 import type { Diagram, Table, Column, RelationEdge, ReferentialAction } from '@/types';
+import { APP_NAME } from '@/constants';
+import { dialectFromDBML, getDialect, withTypeCase, type Dialect } from '@/utils/dialects';
 import { createDiagram, createTable, createTableNode, createColumn, createRelationEdge } from '@/utils/factories';
 
 interface Block {
   header: string;
   body: string;
+  start: number;
+  end: number;
 }
 
 interface PendingRef {
-  fromSchema: string;
+  fromSchema?: string;
   fromTable: string;
   fromColumn: string;
   symbol: string;
-  toSchema: string;
+  toSchema?: string;
   toTable: string;
   toColumn: string;
   onDelete?: string;
   onUpdate?: string;
 }
 
+// Grammar pieces. Text inside quotes can hold anything, so it's always matched as a whole.
+const STRING = String.raw`'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|` + '`[^`\\n]*`';
+const IDENT = String.raw`(?:"[^"\n]+"|\w+)`;
+const PATH = String.raw`${IDENT}(?:\s*\.\s*${IDENT})+`;
+const ATTRS = String.raw`\[((?:${STRING}|[^\]'"${'`'}])*)\]`;
+// Multi-word types should come quoted, but older exports wrote them bare: double precision.
+const TYPE = String.raw`"(?:\\.|[^"\\])*"|[\w.]+(?:[ \t]+\w+)*(?:\([^)]*\))?(?:[ \t]+\w+)*(?:\[\d*\])*`;
+
+const COLUMN_RE = new RegExp(String.raw`^(${IDENT})\s+(${TYPE})\s*(?:${ATTRS})?`);
+
 function stripComments(text: string): string {
-  return text.split('\n').map((line) => {
-    const idx = line.indexOf('//');
-    return idx >= 0 ? line.slice(0, idx) : line;
-  }).join('\n');
+  return text.replace(new RegExp(String.raw`${STRING}|//[^\n]*`, 'g'), (m) => (m.startsWith('//') ? '' : m));
 }
 
 /** Finds all `keyword ... { ... }` blocks, respecting nested braces. */
 function findBlocks(text: string, keyword: string): Block[] {
+  // Same text with the quoted parts blanked, so braces and keywords inside them don't count.
+  const masked = text.replace(new RegExp(STRING, 'g'), (m) => m[0] + ' '.repeat(m.length - 2) + m[0]);
   const blocks: Block[] = [];
-  const re = new RegExp(`\\b${keyword}\\b([^{]*)\\{`, 'g');
+  const re = new RegExp(`\\b${keyword}\\b([^{}]*)\\{`, 'g');
   let m: RegExpExecArray | null;
-  while ((m = re.exec(text))) {
-    const braceStart = re.lastIndex - 1;
+  while ((m = re.exec(masked))) {
+    const bodyStart = re.lastIndex;
     let depth = 1;
-    let i = braceStart + 1;
-    while (i < text.length && depth > 0) {
-      if (text[i] === '{') depth++;
-      else if (text[i] === '}') depth--;
+    let i = bodyStart;
+    while (i < masked.length && depth > 0) {
+      if (masked[i] === '{') depth++;
+      else if (masked[i] === '}') depth--;
       i++;
     }
-    blocks.push({ header: m[1].trim(), body: text.slice(braceStart + 1, i - 1) });
+    blocks.push({
+      header: text.slice(m.index + keyword.length, bodyStart - 1).trim(),
+      body: text.slice(bodyStart, i - 1),
+      start: m.index,
+      end: i,
+    });
     re.lastIndex = i;
   }
   return blocks;
 }
 
+function removeBlocks(text: string, blocks: Block[]): string {
+  return [...blocks].sort((a, b) => b.start - a.start).reduce((t, b) => t.slice(0, b.start) + t.slice(b.end), text);
+}
+
+function quoteString(value: string): string {
+  return `'${value.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\r?\n/g, '\\n')}'`;
+}
+
 function unquote(value: string): string {
   const trimmed = value.trim();
-  if (trimmed.startsWith("'") && trimmed.endsWith("'")) return trimmed.slice(1, -1);
-  if (trimmed.startsWith('`') && trimmed.endsWith('`')) return trimmed.slice(1, -1);
+  const quote = trimmed[0];
+  if (trimmed.length < 2 || !trimmed.endsWith(quote)) return trimmed;
+  if (quote === '`') return trimmed.slice(1, -1);
+  if (quote === "'" || quote === '"') {
+    return trimmed.slice(1, -1).replace(/\\(.)/g, (_, ch: string) => (ch === 'n' ? '\n' : ch));
+  }
   return trimmed;
 }
 
@@ -64,11 +94,14 @@ function splitAttrs(raw: string): string[] {
   const attrs: string[] = [];
   let current = '';
   let inQuote: string | null = null;
+  let escaped = false;
   for (const ch of raw) {
     if (inQuote) {
       current += ch;
-      if (ch === inQuote) inQuote = null;
-    } else if (ch === "'" || ch === '`') {
+      if (escaped) escaped = false;
+      else if (ch === '\\' && inQuote !== '`') escaped = true;
+      else if (ch === inQuote) inQuote = null;
+    } else if (ch === "'" || ch === '"' || ch === '`') {
       inQuote = ch;
       current += ch;
     } else if (ch === ',') {
@@ -82,11 +115,23 @@ function splitAttrs(raw: string): string[] {
   return attrs.filter(Boolean);
 }
 
-function splitSchemaTable(token: string): { schema: string; table: string } {
-  const parts = token.replace(/"/g, '').split('.').filter(Boolean);
-  const table = parts.pop() ?? token;
-  return { schema: parts.length ? parts.join('.') : 'dbo', table };
+/** Splits `schema.table` or `"my schema"."my table"` into its names. */
+function splitPath(token: string): string[] {
+  return (token.match(/"[^"]+"|\w+/g) ?? []).map((part) => part.replace(/"/g, ''));
 }
+
+function toSchemaTable(parts: string[], dialect: Dialect): { schema?: string; table: string } {
+  const table = parts[parts.length - 1];
+  return { schema: parts.slice(0, -1).join('.') || dialect.defaultSchema, table };
+}
+
+function toColumnRef(token: string, dialect: Dialect): { schema?: string; table: string; column: string } {
+  const parts = splitPath(token);
+  const column = parts.pop()!;
+  return { ...toSchemaTable(parts, dialect), column };
+}
+
+const tableKey = (schema: string | undefined, table: string) => `${schema ?? ''}.${table}`.toLowerCase();
 
 const DBML_TO_ACTION: Record<string, ReferentialAction> = {
   cascade: 'CASCADE',
@@ -117,43 +162,52 @@ export function parseDBMLToDiagram(text: string, diagramName = 'Imported Diagram
     throw new DBMLParseError('No "Table" blocks found. Paste a valid DBML script.');
   }
 
+  const projectBlocks = findBlocks(clean, 'Project');
+  const databaseType = projectBlocks[0]?.body.match(/\bdatabase_type\s*:\s*'([^']*)'/i)?.[1];
+  const dialect = dialectFromDBML(databaseType);
+
   const diagram = createDiagram(diagramName);
+  if (databaseType) diagram.databaseType = dialect.id;
   const tables: Table[] = [];
   const tableIndex = new Map<string, string>(); // "schema.table" (lowercase) -> table id
   const pendingRefs: PendingRef[] = [];
 
   for (const block of tableBlocks) {
-    const headerMatch = block.header.match(/^"?([\w.]+)"?/);
+    const headerMatch = block.header.match(new RegExp(`^${IDENT}(?:\\s*\\.\\s*${IDENT})*`));
     if (!headerMatch) continue;
-    const { schema, table: tableName } = splitSchemaTable(headerMatch[1]);
+    const { schema, table: tableName } = toSchemaTable(splitPath(headerMatch[0]), dialect);
 
     let body = block.body;
 
-    const noteMatch = body.match(/\bNote\s*:\s*'([^']*)'/i);
-    const tableComment = noteMatch?.[1];
-    if (noteMatch) body = body.replace(noteMatch[0], '');
-
     const compositePk = new Set<string>();
-    for (const idxBlock of findBlocks(body, 'indexes')) {
-      const idxMatch = idxBlock.body.match(/\(([^)]+)\)\s*\[([^\]]*)\]/);
-      if (idxMatch && /\bpk\b/i.test(idxMatch[2])) {
+    const indexBlocks = findBlocks(body, 'indexes');
+    for (const idxBlock of indexBlocks) {
+      for (const idxMatch of idxBlock.body.matchAll(/\(([^)]+)\)\s*\[([^\]]*)\]/g)) {
+        if (!/\bpk\b/i.test(idxMatch[2])) continue;
         idxMatch[1].split(',').forEach((c) => compositePk.add(c.trim().replace(/"/g, '')));
       }
     }
-    body = body.replace(/\bindexes\b[^{]*\{[\s\S]*?\}/i, '');
+    body = removeBlocks(body, indexBlocks);
 
-    const table = createTable(tableName, tables.length, schema);
+    // Only on a line of its own: `note: '…'` inside a column's brackets belongs to the column.
+    const noteMatch = body.match(new RegExp(String.raw`^\s*Note\s*:\s*(${STRING})`, 'im'));
+    const tableComment = noteMatch ? unquote(noteMatch[1]) : undefined;
+    if (noteMatch) body = body.replace(noteMatch[0], () => '');
+
+    const table = createTable(tableName, dialect);
+    table.schema = schema;
     table.comment = tableComment;
     table.columns = [];
 
     for (const rawLine of body.split('\n')) {
       const line = rawLine.trim();
       if (!line) continue;
-      const colMatch = line.match(/^"?([\w]+)"?\s+([\w]+(?:\([^)]*\))?)\s*(?:\[([^\]]*)\])?/);
+      const colMatch = line.match(COLUMN_RE);
       if (!colMatch) continue;
-      const [, colName, colType, attrsRaw] = colMatch;
+      const [, nameToken, typeToken, attrsRaw] = colMatch;
+      const colName = nameToken.replace(/"/g, '');
 
-      const column: Column = createColumn({ name: colName, type: colType.toUpperCase(), isNullable: true });
+      const column: Column = createColumn({ name: colName, type: withTypeCase(unquote(typeToken), 'upper'), isNullable: true });
 
       for (const attr of splitAttrs(attrsRaw ?? '')) {
         const [rawKey, ...rest] = attr.split(':');
@@ -167,13 +221,13 @@ export function parseDBMLToDiagram(text: string, diagramName = 'Imported Diagram
         else if (key === 'note') column.comment = unquote(value);
         else if (key === 'default') column.defaultValue = unquote(value);
         else if (key === 'ref') {
-          const refMatch = value.match(/^(<>|>|<|-)\s*"?([\w.]+)"?\.\s*"?([\w]+)"?$/);
+          const refMatch = value.match(new RegExp(`^(<>|>|<|-)\\s*(${PATH})$`));
           if (refMatch) {
-            const target = splitSchemaTable(refMatch[2]);
+            const target = toColumnRef(refMatch[2], dialect);
             pendingRefs.push({
               fromSchema: schema, fromTable: tableName, fromColumn: colName,
               symbol: refMatch[1],
-              toSchema: target.schema, toTable: target.table, toColumn: refMatch[3],
+              toSchema: target.schema, toTable: target.table, toColumn: target.column,
             });
           }
         }
@@ -190,21 +244,20 @@ export function parseDBMLToDiagram(text: string, diagramName = 'Imported Diagram
     }
 
     tables.push(table);
-    tableIndex.set(`${schema}.${tableName}`.toLowerCase(), table.id);
+    tableIndex.set(tableKey(schema, tableName), table.id);
   }
 
   // Standalone `Ref: schema.table.col > schema.table.col [delete: x, update: y]` statements
-  const refRe = /\bRef\b(?:\s+\w+)?\s*:\s*"?([\w.]+)"?\.\s*"?([\w]+)"?\s*(<>|>|<|-)\s*"?([\w.]+)"?\.\s*"?([\w]+)"?(?:\s*\[([^\]]*)\])?/g;
-  let refMatch: RegExpExecArray | null;
-  while ((refMatch = refRe.exec(clean))) {
-    const [, leftToken, leftCol, symbol, rightToken, rightCol, options] = refMatch;
-    const left = splitSchemaTable(leftToken);
-    const right = splitSchemaTable(rightToken);
+  const outsideBlocks = removeBlocks(clean, [...tableBlocks, ...projectBlocks]);
+  const refRe = new RegExp(String.raw`\bRef\b(?:\s+${IDENT})?\s*:\s*(${PATH})\s*(<>|>|<|-)\s*(${PATH})(?:\s*${ATTRS})?`, 'g');
+  for (const [, leftToken, symbol, rightToken, options] of outsideBlocks.matchAll(refRe)) {
+    const left = toColumnRef(leftToken, dialect);
+    const right = toColumnRef(rightToken, dialect);
     const { onDelete, onUpdate } = parseOptions(options);
     pendingRefs.push({
-      fromSchema: left.schema, fromTable: left.table, fromColumn: leftCol,
+      fromSchema: left.schema, fromTable: left.table, fromColumn: left.column,
       symbol,
-      toSchema: right.schema, toTable: right.table, toColumn: rightCol,
+      toSchema: right.schema, toTable: right.table, toColumn: right.column,
       onDelete, onUpdate,
     });
   }
@@ -217,8 +270,8 @@ export function parseDBMLToDiagram(text: string, diagramName = 'Imported Diagram
   for (const ref of pendingRefs) {
     if (ref.symbol === '<>') continue; // no direct equivalent without a materialized junction table
 
-    const leftTableId = tableIndex.get(`${ref.fromSchema}.${ref.fromTable}`.toLowerCase());
-    const rightTableId = tableIndex.get(`${ref.toSchema}.${ref.toTable}`.toLowerCase());
+    const leftTableId = tableIndex.get(tableKey(ref.fromSchema, ref.fromTable));
+    const rightTableId = tableIndex.get(tableKey(ref.toSchema, ref.toTable));
     if (!leftTableId || !rightTableId) continue;
 
     // Normalize so parentId/parentCol = "one" side (PK), childId/childCol = "many"/FK side.
@@ -263,11 +316,21 @@ function quoteIdent(name: string): string {
   return /^\w+$/.test(name) ? name : `"${name}"`;
 }
 
-function formatDefault(value: string): string {
+function tablePath(table: Table): string {
+  return table.schema ? `${quoteIdent(table.schema)}.${quoteIdent(table.name)}` : quoteIdent(table.name);
+}
+
+/** Types that aren't a single word with a plain parameter go between double quotes. */
+function formatType(type: string): string {
+  const lower = withTypeCase(type.trim(), 'lower');
+  return /^\w+(\([\w ,]*\))?$/.test(lower) ? lower : `"${lower.replace(/(["\\])/g, '\\$1')}"`;
+}
+
+function formatDefault(value: string, dialect: Dialect): string {
   if (/^-?\d+(\.\d+)?$/.test(value)) return value;
   if (/^(true|false|null)$/i.test(value)) return value.toLowerCase();
-  if (/\(|\)/.test(value)) return `\`${value}\``;
-  return `'${value.replace(/'/g, "\\'")}'`;
+  if ((/[()]/.test(value) || dialect.isExpressionDefault(value)) && !/[`\n]/.test(value)) return `\`${value}\``;
+  return quoteString(value);
 }
 
 const ACTION_TO_DBML: Record<ReferentialAction, string> = {
@@ -278,18 +341,18 @@ const ACTION_TO_DBML: Record<ReferentialAction, string> = {
 };
 
 export function generateDBML(diagram: Diagram): string {
+  const dialect = getDialect(diagram);
   const lines: string[] = [];
   const tables = diagram.nodes.map((n) => n.data.table);
 
   lines.push(`Project ${quoteIdent(diagram.name.replace(/\s+/g, '_'))} {`);
-  lines.push(`  database_type: 'SQL Server'`);
-  lines.push(`  Note: 'Generated by astoDB'`);
+  lines.push(`  database_type: '${dialect.dbmlName}'`);
+  lines.push(`  Note: 'Generated by ${APP_NAME}'`);
   lines.push(`}`);
   lines.push('');
 
   for (const table of tables) {
-    const tableRef = table.schema ? `${quoteIdent(table.schema)}.${quoteIdent(table.name)}` : quoteIdent(table.name);
-    lines.push(`Table ${tableRef} {`);
+    lines.push(`Table ${tablePath(table)} {`);
 
     const pkCols = table.columns.filter((c) => c.isPrimaryKey);
     const isComposite = pkCols.length > 1;
@@ -300,11 +363,11 @@ export function generateDBML(diagram: Diagram): string {
       if (col.isAutoIncrement) attrs.push('increment');
       if (!col.isNullable && !col.isPrimaryKey) attrs.push('not null');
       if (col.isUnique && !col.isPrimaryKey) attrs.push('unique');
-      if (col.defaultValue) attrs.push(`default: ${formatDefault(col.defaultValue)}`);
-      if (col.comment) attrs.push(`note: '${col.comment.replace(/'/g, "\\'")}'`);
+      if (col.defaultValue) attrs.push(`default: ${formatDefault(col.defaultValue.trim(), dialect)}`);
+      if (col.comment) attrs.push(`note: ${quoteString(col.comment)}`);
 
       const attrStr = attrs.length ? ` [${attrs.join(', ')}]` : '';
-      lines.push(`  ${quoteIdent(col.name)} ${col.type.toLowerCase()}${attrStr}`);
+      lines.push(`  ${quoteIdent(col.name)} ${formatType(col.type)}${attrStr}`);
     }
 
     if (isComposite) {
@@ -316,7 +379,7 @@ export function generateDBML(diagram: Diagram): string {
 
     if (table.comment) {
       lines.push('');
-      lines.push(`  Note: '${table.comment.replace(/'/g, "\\'")}'`);
+      lines.push(`  Note: ${quoteString(table.comment)}`);
     }
 
     lines.push('}');
@@ -335,15 +398,12 @@ export function generateDBML(diagram: Diagram): string {
     if (!parentCol || !childCol) continue;
 
     const symbol = edge.data.type === 'one-to-one' ? '-' : '>';
-    const parentRef = parentTable.schema ? `${parentTable.schema}.${parentTable.name}` : parentTable.name;
-    const childRef = childTable.schema ? `${childTable.schema}.${childTable.name}` : childTable.name;
-
     const onDelete = edge.data.onDelete && edge.data.onDelete !== 'NO ACTION' ? ACTION_TO_DBML[edge.data.onDelete] : undefined;
     const onUpdate = edge.data.onUpdate && edge.data.onUpdate !== 'NO ACTION' ? ACTION_TO_DBML[edge.data.onUpdate] : undefined;
     const options = [onDelete && `delete: ${onDelete}`, onUpdate && `update: ${onUpdate}`].filter(Boolean);
     const optionsStr = options.length ? ` [${options.join(', ')}]` : '';
 
-    refLines.push(`Ref: ${childRef}.${childCol.name} ${symbol} ${parentRef}.${parentCol.name}${optionsStr}`);
+    refLines.push(`Ref: ${tablePath(childTable)}.${quoteIdent(childCol.name)} ${symbol} ${tablePath(parentTable)}.${quoteIdent(parentCol.name)}${optionsStr}`);
   }
 
   if (refLines.length > 0) {

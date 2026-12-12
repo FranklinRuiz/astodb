@@ -14,6 +14,8 @@ import {
   Table2,
   Check,
   ArrowDown,
+  ArrowUp,
+  Copy,
 } from 'lucide-react';
 import { Input } from '@/components/UI/input';
 import { Button } from '@/components/UI/button';
@@ -25,82 +27,20 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/UI/select';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/UI/dropdown-menu';
 import { toast } from 'sonner';
 import { useDiagramStore, useUIStore } from '@/store';
+import { useDialect } from '@/hooks/use-dialect';
+import { buildType, toEditableType, typeKey, withTypeCase } from '@/utils/dialects';
 import { REFERENTIAL_ACTIONS, type Column, type RelationType, type ReferentialAction } from '@/types';
 import { TABLE_COLORS } from '@/constants';
 import { cn } from '@/lib/utils';
-
-const BASE_TYPES = [
-  'INT', 'BIGINT', 'SMALLINT', 'TINYINT', 'BIT',
-  'DECIMAL', 'NUMERIC', 'MONEY', 'SMALLMONEY', 'FLOAT', 'REAL',
-  'NVARCHAR', 'VARCHAR', 'CHAR', 'NCHAR',
-  'DATE', 'TIME', 'DATETIME', 'DATETIME2', 'SMALLDATETIME', 'DATETIMEOFFSET',
-  'UNIQUEIDENTIFIER', 'XML', 'VARBINARY', 'BINARY',
-  'TEXT', 'NTEXT', 'IMAGE', 'SQL_VARIANT', 'HIERARCHYID', 'GEOMETRY', 'GEOGRAPHY',
-];
-
-// SQL Server only allows IDENTITY on an integer primary key column.
-const AUTO_INCREMENT_TYPES = new Set(['INT', 'BIGINT', 'SMALLINT', 'TINYINT']);
-
-const PARAM_TYPES = new Set([
-  'NVARCHAR', 'VARCHAR', 'CHAR', 'NCHAR',
-  'DECIMAL', 'NUMERIC', 'FLOAT',
-  'VARBINARY', 'BINARY',
-  'TIME', 'DATETIME2', 'DATETIMEOFFSET',
-]);
-
-function parseTypeParam(type: string): { base: string; param: string } {
-  const m = type.match(/^([A-Z_]+)\((.+)\)$/i);
-  if (m) return { base: m[1].toUpperCase(), param: m[2] };
-  return { base: type.toUpperCase().split('(')[0].trim(), param: '' };
-}
-
-/** Catches precision/scale/length mistakes that SQL Server only rejects at CREATE TABLE time
- *  (e.g. TIME(9), DECIMAL(5,10)) or a typo that isn't even a number (e.g. TIME(o)) — before now
- *  this field accepted anything and just concatenated it straight into the column type. */
-function validateTypeParam(base: string, raw: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-
-  if (base === 'TIME' || base === 'DATETIME2' || base === 'DATETIMEOFFSET') {
-    if (!/^\d+$/.test(trimmed) || Number(trimmed) > 7) {
-      return `${base}(n) requires a whole number between 0 and 7`;
-    }
-    return null;
-  }
-
-  if (base === 'FLOAT') {
-    const n = Number(trimmed);
-    if (!/^\d+$/.test(trimmed) || n < 1 || n > 53) {
-      return 'FLOAT(n) requires a whole number between 1 and 53';
-    }
-    return null;
-  }
-
-  if (base === 'DECIMAL' || base === 'NUMERIC') {
-    const m = trimmed.match(/^(\d+)(?:,(\d+))?$/);
-    if (!m) return `${base}(precision, scale) requires numbers, e.g. 10,2`;
-    const precision = Number(m[1]);
-    const scale = m[2] !== undefined ? Number(m[2]) : 0;
-    if (precision < 1 || precision > 38) return 'Precision must be between 1 and 38';
-    if (scale > precision) return `Scale can't be greater than the precision (${precision})`;
-    return null;
-  }
-
-  if (base === 'VARCHAR' || base === 'NVARCHAR' || base === 'VARBINARY') {
-    if (/^max$/i.test(trimmed)) return null;
-    if (!/^\d+$/.test(trimmed) || Number(trimmed) < 1) return `${base}(n) requires a positive whole number or MAX`;
-    return null;
-  }
-
-  if (base === 'CHAR' || base === 'NCHAR' || base === 'BINARY') {
-    if (!/^\d+$/.test(trimmed) || Number(trimmed) < 1) return `${base}(n) requires a positive whole number`;
-    return null;
-  }
-
-  return null;
-}
 
 // Mirrors the 0.2s slide-out-right animation duration so unmount waits for it to finish.
 const CLOSE_ANIMATION_MS = 200;
@@ -152,7 +92,7 @@ export function PropertiesPanel() {
         <h2 className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">
           {viewTableId ? 'Table Designer' : viewEdgeId ? 'Relation Designer' : 'Validation'}
         </h2>
-        <Button variant="ghost" size="icon" className="h-6 w-6" onClick={handleClose}>
+        <Button variant="ghost" size="icon" className="h-[22px] w-[22px]" onClick={handleClose}>
           <X className="w-3.5 h-3.5" />
         </Button>
       </div>
@@ -174,6 +114,7 @@ function TableProperties({ tableId }: { tableId: string }) {
   const addColumn = useDiagramStore((s) => s.addColumn);
   const deleteTable = useDiagramStore((s) => s.deleteTable);
   const selectTable = useUIStore((s) => s.selectTable);
+  const dialect = useDialect();
 
   if (!node) return null;
   const { table } = node.data;
@@ -185,13 +126,13 @@ function TableProperties({ tableId }: { tableId: string }) {
   };
 
   return (
-    <div className="px-4 py-4 space-y-5">
+    <div className="px-4 py-4 space-y-3">
       <Field label="Table name">
         <Input value={table.name} onChange={(e) => updateTable(tableId, { name: e.target.value })} className="font-mono text-xs" placeholder="table_name" />
       </Field>
 
       <Field label="Schema">
-        <Input value={table.schema ?? ''} onChange={(e) => updateTable(tableId, { schema: e.target.value })} className="font-mono text-xs" placeholder="dbo" />
+        <Input value={table.schema ?? ''} onChange={(e) => updateTable(tableId, { schema: e.target.value })} className="font-mono text-xs" placeholder={dialect.defaultSchema ?? 'none'} />
       </Field>
 
       <Field label="Color / module">
@@ -224,7 +165,7 @@ function TableProperties({ tableId }: { tableId: string }) {
 
       <div className="flex items-center justify-between pt-2 border-t border-border">
         <h3 className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">Columns ({table.columns.length})</h3>
-        <Button size="sm" variant="ghost" onClick={() => addColumn(tableId)} className="h-6 text-xs gap-1 px-2">
+        <Button size="sm" variant="ghost" onClick={() => addColumn(tableId)} className="h-[22px] text-xs gap-1 px-2">
           <Plus className="w-3 h-3" /> Add
         </Button>
       </div>
@@ -235,6 +176,7 @@ function TableProperties({ tableId }: { tableId: string }) {
           <span className="flex-1 min-w-0">Name</span>
           <span className="w-24 flex-shrink-0">Type</span>
           <span className="w-14 flex-shrink-0 text-right">Flags</span>
+          <div className="w-5 flex-shrink-0" />
           <div className="w-4 flex-shrink-0" />
         </div>
         <div className="divide-y divide-border/50">
@@ -245,7 +187,7 @@ function TableProperties({ tableId }: { tableId: string }) {
       </div>
 
       <div className="pt-2 border-t border-border">
-        <Button variant="destructive" size="sm" onClick={handleDelete} className="w-full gap-2">
+        <Button variant="destructive" size="sm" onClick={handleDelete} className="w-full gap-2 bg-destructive/35 text-destructive dark:text-red-50 hover:bg-destructive/45">
           <Trash2 className="w-3.5 h-3.5" /> Delete Table
         </Button>
       </div>
@@ -260,6 +202,23 @@ function ColumnEditor({ column, tableId, index, totalColumns }: { column: Column
   const dragAllowedRef = useRef(false);
   const updateColumn = useDiagramStore((s) => s.updateColumn);
   const deleteColumn = useDiagramStore((s) => s.deleteColumn);
+  const duplicateColumn = useDiagramStore((s) => s.duplicateColumn);
+  const undo = useDiagramStore((s) => s.undo);
+  // Right-click opens the column menu at the cursor; null while closed.
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
+
+  // Deleting is one click with no confirmation; the toast's Undo is the safety net.
+  const handleDelete = () => {
+    deleteColumn(tableId, column.id);
+    toast(`Column "${column.name}" deleted`, { action: { label: 'Undo', onClick: undo } });
+  };
+
+  const handleContextMenu = (e: React.MouseEvent) => {
+    // Inside text fields keep the native Cut/Copy/Paste menu.
+    if ((e.target as HTMLElement).closest('input, textarea, button[role="combobox"]')) return;
+    e.preventDefault();
+    setMenuAt({ x: e.clientX, y: e.clientY });
+  };
   const reorderColumns = useDiagramStore((s) => s.reorderColumns);
 
   // Dragging is only allowed when initiated from the grip handle (dragAllowedRef),
@@ -297,36 +256,40 @@ function ColumnEditor({ column, tableId, index, totalColumns }: { column: Column
     }
   };
 
-  const { base, param } = parseTypeParam(column.type);
-  const showLongitud = PARAM_TYPES.has(base);
-  const canAutoIncrement = column.isPrimaryKey && AUTO_INCREMENT_TYPES.has(base);
+  const dialect = useDialect();
+  const editable = toEditableType(dialect, column.type);
+  const param = editable?.param ?? '';
+  const showLongitud = editable !== null && dialect.paramTypes.includes(editable.base);
+  const canAutoIncrement = column.isPrimaryKey && dialect.autoIncrementTypes.includes(typeKey(column.type));
   const [localParam, setLocalParam] = useState(param);
 
   useEffect(() => {
-    setLocalParam(parseTypeParam(column.type).param);
-  }, [column.type]);
+    setLocalParam(param);
+  }, [param]);
 
   const handleTypeChange = (newBase: string) => {
-    const keep = PARAM_TYPES.has(newBase) && localParam;
-    updateColumn(tableId, column.id, { type: keep ? `${newBase}(${localParam})` : newBase });
+    if (newBase === column.type) return; // the as-is option of a type outside the list
+    updateColumn(tableId, column.id, { type: buildType(dialect, newBase, localParam.trim()) });
   };
 
   const commitLongitud = (val: string) => {
     const trimmed = val.trim();
-    const error = validateTypeParam(base, trimmed);
+    if (!editable || trimmed === param) return;
+    const error = trimmed ? dialect.validateTypeParam(editable.base, trimmed) : null;
     if (error) {
       toast.error(error);
       setLocalParam(param); // revert to the last valid value
       return;
     }
-    setLocalParam(trimmed);
-    updateColumn(tableId, column.id, { type: trimmed ? `${base}(${trimmed})` : base });
+    const type = buildType(dialect, editable.base, trimmed);
+    setLocalParam(toEditableType(dialect, type)?.param ?? '');
+    updateColumn(tableId, column.id, { type });
   };
 
   return (
     <div
       className={cn(
-        'bg-background/50 transition-all',
+        'group/row bg-background/50 transition-all',
         expanded && 'bg-accent/20',
         isDragging && 'opacity-40',
         isDragOver && 'border-t-2 border-primary',
@@ -337,7 +300,29 @@ function ColumnEditor({ column, tableId, index, totalColumns }: { column: Column
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
+      onContextMenu={handleContextMenu}
     >
+      <DropdownMenu open={menuAt !== null} onOpenChange={(open) => { if (!open) setMenuAt(null); }}>
+        {/* Zero-size anchor at the cursor so the menu opens where the user right-clicked. */}
+        <DropdownMenuTrigger asChild>
+          <span aria-hidden className="fixed w-0 h-0 pointer-events-none" style={{ left: menuAt?.x ?? 0, top: menuAt?.y ?? 0 }} />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" sideOffset={0} className="min-w-[11rem]">
+          <DropdownMenuItem className="text-xs" onSelect={() => duplicateColumn(tableId, column.id)}>
+            <Copy className="w-3.5 h-3.5" /> Duplicate
+          </DropdownMenuItem>
+          <DropdownMenuItem className="text-xs" disabled={index === 0} onSelect={() => reorderColumns(tableId, index, index - 1)}>
+            <ArrowUp className="w-3.5 h-3.5" /> Move up
+          </DropdownMenuItem>
+          <DropdownMenuItem className="text-xs" disabled={index === totalColumns - 1} onSelect={() => reorderColumns(tableId, index, index + 1)}>
+            <ArrowDown className="w-3.5 h-3.5" /> Move down
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem className="text-xs text-destructive focus:text-destructive focus:bg-destructive/10" onSelect={handleDelete}>
+            <Trash2 className="w-3.5 h-3.5" /> Delete column
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
       <div className="flex items-center gap-1.5 pl-2 pr-2 py-1">
         <GripVertical
           className="w-3 h-3 text-muted-foreground/40 flex-shrink-0 cursor-grab active:cursor-grabbing"
@@ -352,12 +337,16 @@ function ColumnEditor({ column, tableId, index, totalColumns }: { column: Column
           placeholder="column_name"
         />
 
-        <Select value={BASE_TYPES.includes(base) ? base : 'VARCHAR'} onValueChange={handleTypeChange}>
-          <SelectTrigger title={base} className="h-6 w-24 flex-shrink-0 px-1.5 text-xs font-mono">
+        <Select value={editable?.base ?? column.type} onValueChange={handleTypeChange}>
+          <SelectTrigger title={column.type} className="h-6 w-24 flex-shrink-0 px-1.5 text-xs font-mono">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            {BASE_TYPES.map((t) => (
+            {/* A type outside the list (enum, domain, array, another database's) shows as it is. */}
+            {!editable && column.type && (
+              <SelectItem value={column.type} className="text-xs font-mono">{withTypeCase(column.type, 'lower')}</SelectItem>
+            )}
+            {dialect.baseTypes.map((t) => (
               <SelectItem key={t} value={t} className="text-xs font-mono">{t.toLowerCase()}</SelectItem>
             ))}
           </SelectContent>
@@ -369,13 +358,21 @@ function ColumnEditor({ column, tableId, index, totalColumns }: { column: Column
           <ToggleIcon active={column.isUnique} onClick={() => updateColumn(tableId, column.id, { isUnique: !column.isUnique })} color="hsl(var(--erd-unique))" icon={<Hash className="w-3 h-3" />} title="Unique" />
         </div>
 
+        <button
+          onClick={handleDelete}
+          title="Delete column"
+          className="w-5 h-5 flex-shrink-0 rounded grid place-items-center text-muted-foreground opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 hover:text-destructive hover:bg-destructive/10 transition-opacity"
+        >
+          <Trash2 className="w-3 h-3" />
+        </button>
+
         <button onClick={() => setExpanded(!expanded)} className="w-4 flex-shrink-0 text-muted-foreground hover:text-foreground flex items-center justify-center">
           {expanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
         </button>
       </div>
 
       {expanded && (
-        <div className="px-2 pb-1.5 space-y-1.5 border-t border-border/50 pt-1.5">
+        <div className="px-2 pb-3 space-y-1.5 border-t border-border/50 pt-1.5">
           <div className={cn('grid gap-1.5', canAutoIncrement ? 'grid-cols-2' : 'grid-cols-1')}>
             <SwitchRow compact label="Not Null" checked={!column.isNullable} onChange={(v) => updateColumn(tableId, column.id, { isNullable: !v })} disabled={column.isPrimaryKey} />
             {canAutoIncrement && (
@@ -408,11 +405,6 @@ function ColumnEditor({ column, tableId, index, totalColumns }: { column: Column
               FK reference: {column.references.tableId}.{column.references.columnId}
             </div>
           )}
-          <div className="flex items-center gap-1 pt-1">
-            <Button variant="ghost" size="sm" className="h-6 px-1.5 text-[10px] flex-1" disabled={index === 0} onClick={() => reorderColumns(tableId, index, index - 1)}>↑ Up</Button>
-            <Button variant="ghost" size="sm" className="h-6 px-1.5 text-[10px] flex-1" disabled={index === totalColumns - 1} onClick={() => reorderColumns(tableId, index, index + 1)}>↓ Down</Button>
-            <Button variant="ghost" size="sm" className="h-6 px-1.5 text-[10px] text-destructive hover:text-destructive hover:bg-destructive/10" onClick={() => deleteColumn(tableId, column.id)}><Trash2 className="w-3 h-3" /></Button>
-          </div>
         </div>
       )}
     </div>
@@ -439,7 +431,7 @@ function EdgeProperties({ edgeId }: { edgeId: string }) {
   const targetColumn = targetTable?.columns.find((c) => c.id === edge.data!.targetColumnId);
 
   return (
-    <div className="px-4 py-4 space-y-5">
+    <div className="px-4 py-4 space-y-3">
       <div className="rounded-lg border border-border bg-background/50 overflow-hidden">
         <div className="px-3 py-2.5 space-y-1">
           <div className="text-[10px] uppercase tracking-widest text-muted-foreground">Parent / source</div>
@@ -509,12 +501,15 @@ function EdgeProperties({ edgeId }: { edgeId: string }) {
         <SwitchRow label="Identifying relation" checked={Boolean(edge.data.isIdentifying)} onChange={(v) => updateRelation(edgeId, { isIdentifying: v })} />
       </div>
 
-      <Button variant="outline" size="sm" onClick={() => convertManyToManyRelation(edgeId)} className="w-full gap-2">
-        <Table2 className="w-3.5 h-3.5" /> Generate junction table
-      </Button>
-      <Button variant="destructive" size="sm" onClick={() => { deleteEdge(edgeId); selectEdge(null); }} className="w-full gap-2">
-        <Trash2 className="w-3.5 h-3.5" /> Delete Relation
-      </Button>
+      <div className="space-y-2">
+        {/* Secondary fill a step lighter than the panel, like VS Code's native secondary buttons. */}
+        <Button variant="secondary" size="sm" onClick={() => convertManyToManyRelation(edgeId)} className="w-full gap-2 bg-foreground/10 hover:bg-foreground/15">
+          <Table2 className="w-3.5 h-3.5" /> Generate junction table
+        </Button>
+        <Button variant="destructive" size="sm" onClick={() => { deleteEdge(edgeId); selectEdge(null); }} className="w-full gap-2 bg-destructive/35 text-destructive dark:text-red-50 hover:bg-destructive/45">
+          <Trash2 className="w-3.5 h-3.5" /> Delete Relation
+        </Button>
+      </div>
     </div>
   );
 }
@@ -523,7 +518,9 @@ function ValidationProperties() {
   // Stable selector — returns the diagram object reference (no .map / new arrays inside).
   const activeDiagram = useDiagramStore((s) => s.diagrams.find((d) => d.id === s.activeDiagramId));
   const validateActiveDiagram = useDiagramStore((s) => s.validateActiveDiagram);
-  // Derive issues outside the selector so the array is memoized.
+  // Derive issues outside the selector so the array is memoized. validateActiveDiagram reads
+  // the store itself, so activeDiagram is the dependency that re-runs it when the diagram changes.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   const issues = useMemo(() => validateActiveDiagram(), [activeDiagram, validateActiveDiagram]);
 
   return (
@@ -550,8 +547,8 @@ function ValidationProperties() {
 
 function Field({ label, children, optional }: { label: string; children: React.ReactNode; optional?: boolean }) {
   return (
-    <div className="space-y-1.5">
-      <label className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground flex items-center gap-1.5">
+    <div className="space-y-1">
+      <label className="text-[10px] leading-3 font-semibold uppercase tracking-widest text-muted-foreground flex items-center gap-1.5">
         {label}{optional && <span className="text-muted-foreground/50 normal-case font-normal tracking-normal">(optional)</span>}
       </label>
       {children}

@@ -1,5 +1,6 @@
 import { nanoid } from 'nanoid';
 import { DEFAULT_TABLE_COLOR } from '@/constants';
+import { foreignKeyType, getDialect } from '@/utils/dialects';
 import type {
   Column,
   Table,
@@ -12,11 +13,11 @@ import type {
 
 export const generateId = () => nanoid(10);
 
-export function createColumn(overrides?: Partial<Column>): Column {
+export function createColumn(overrides?: Partial<Column>, dialect = getDialect()): Column {
   return {
     id: generateId(),
     name: 'new_column',
-    type: 'NVARCHAR(255)',
+    type: dialect.defaultColumnType,
     isPrimaryKey: false,
     isForeignKey: false,
     isNullable: true,
@@ -26,10 +27,10 @@ export function createColumn(overrides?: Partial<Column>): Column {
   };
 }
 
-export function createIdColumn(tableName = 'table'): Column {
+export function createIdColumn(tableName = 'table', dialect = getDialect()): Column {
   return createColumn({
     name: `${singularize(tableName)}_id`,
-    type: 'INT',
+    type: dialect.idColumnType,
     isPrimaryKey: true,
     isNullable: false,
     isUnique: true,
@@ -37,10 +38,10 @@ export function createIdColumn(tableName = 'table'): Column {
   });
 }
 
-export function createForeignKeyColumn(parentTable: Table, parentColumn: Column): Column {
+export function createForeignKeyColumn(parentTable: Table, parentColumn: Column, dialect = getDialect()): Column {
   return createColumn({
     name: `${singularize(parentTable.name)}_${parentColumn.name}`.replace(/__+/g, '_'),
-    type: parentColumn.type,
+    type: foreignKeyType(dialect, parentColumn.type),
     isForeignKey: true,
     isNullable: false,
     isUnique: false,
@@ -52,12 +53,12 @@ export function createForeignKeyColumn(parentTable: Table, parentColumn: Column)
   });
 }
 
-export function createTable(name = 'new_table', existingCount = 0, schema = 'dbo'): Table {
+export function createTable(name = 'new_table', dialect = getDialect()): Table {
   return {
     id: generateId(),
     name,
-    schema,
-    columns: [createIdColumn(name)],
+    schema: dialect.defaultSchema,
+    columns: [createIdColumn(name, dialect)],
     color: DEFAULT_TABLE_COLOR,
   };
 }
@@ -115,16 +116,16 @@ export function createJunctionTable(
   leftPk: Column,
   rightTable: Table,
   rightPk: Column,
-  existingCount = 0
+  dialect = getDialect()
 ): Table {
   const name = `${singularize(leftTable.name)}_${singularize(rightTable.name)}`;
-  const leftFk = createForeignKeyColumn(leftTable, leftPk);
-  const rightFk = createForeignKeyColumn(rightTable, rightPk);
+  const leftFk = createForeignKeyColumn(leftTable, leftPk, dialect);
+  const rightFk = createForeignKeyColumn(rightTable, rightPk, dialect);
 
   return {
     id: generateId(),
     name,
-    schema: leftTable.schema ?? rightTable.schema ?? 'dbo',
+    schema: leftTable.schema ?? rightTable.schema ?? dialect.defaultSchema,
     color: DEFAULT_TABLE_COLOR,
     columns: [
       { ...leftFk, isPrimaryKey: true, isNullable: false },

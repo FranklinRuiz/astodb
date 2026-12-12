@@ -23,12 +23,15 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator,
 } from '@/components/UI/dropdown-menu';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/UI/select';
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/UI/tooltip';
 import { useDiagramStore, useUIStore } from '@/store';
+import { useDialect } from '@/hooks/use-dialect';
 import { cn } from '@/lib/utils';
 import { APP_NAME, APP_TAGLINE } from '@/constants';
 import { validateDiagram } from '@/utils/validation';
-import type { Table } from '@/types';
+import { ALL_DIALECTS } from '@/utils/dialects';
+import type { DatabaseType, Table } from '@/types';
 
 function AppLogo({ className }: { className?: string }) {
   return (
@@ -50,6 +53,8 @@ export function Sidebar() {
   const renameDiagram = useDiagramStore((s) => s.renameDiagram);
   const deleteDiagram = useDiagramStore((s) => s.deleteDiagram);
   const duplicateDiagram = useDiagramStore((s) => s.duplicateDiagram);
+  const setDatabaseType = useDiagramStore((s) => s.setDatabaseType);
+  const dialect = useDialect();
 
   const addTable = useDiagramStore((s) => s.addTable);
   const deleteTable = useDiagramStore((s) => s.deleteTable);
@@ -79,12 +84,12 @@ export function Sidebar() {
 
   const groupedTables = useMemo(() => {
     return filteredTables.reduce<Record<string, typeof filteredTables>>((acc, table) => {
-      const key = table.schema || 'dbo';
+      const key = table.schema || dialect.defaultSchema || '';
       acc[key] = acc[key] ?? [];
       acc[key].push(table);
       return acc;
     }, {});
-  }, [filteredTables]);
+  }, [filteredTables, dialect]);
 
   const handleStartRename = () => {
     if (!activeDiagram) return;
@@ -99,17 +104,17 @@ export function Sidebar() {
 
   if (isCollapsed) {
     return (
-      <aside className="w-14 border-r border-border bg-card flex flex-col items-center h-full">
-        {/* h-12 matches the toolbar so the border line runs flush across both */}
-        <div className="h-12 w-full border-b border-border flex items-center justify-center gap-1 flex-shrink-0">
-          <AppLogo className="h-7 w-7 rounded-md flex-shrink-0" />
+      <aside className="w-12 border-r border-border bg-card flex flex-col items-center h-full">
+        {/* h-10 matches the toolbar so the border line runs flush across both */}
+        <div className="h-10 w-full border-b border-border flex items-center justify-center gap-1 flex-shrink-0">
+          <AppLogo className="h-6 w-6 rounded-md flex-shrink-0" />
         </div>
 
-        <div className="flex-1 w-full min-h-0 flex flex-col items-center gap-1.5 py-3">
+        <div className="flex-1 w-full min-h-0 flex flex-col items-center gap-1 py-2">
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon" className="h-10 w-10" onClick={toggleSidebar}>
-                <PanelLeftOpen className="w-5 h-5" />
+              <Button variant="ghost" size="icon" className="h-8 w-8" onClick={toggleSidebar}>
+                <PanelLeftOpen className="w-4 h-4" />
               </Button>
             </TooltipTrigger>
             <TooltipContent side="right">Expand sidebar</TooltipContent>
@@ -128,7 +133,7 @@ export function Sidebar() {
 
           <div className="w-6 border-t border-border my-1" />
 
-          <div className="flex-1 w-full min-h-0 overflow-y-auto flex flex-col items-center gap-1.5 px-1.5 py-1">
+          <div className="flex-1 w-full min-h-0 overflow-y-auto flex flex-col items-center gap-1 px-1 py-1">
             {tables.map((table) => (
               <TableChip
                 key={table.id}
@@ -145,7 +150,7 @@ export function Sidebar() {
             <TooltipTrigger asChild>
               <button
                 onClick={() => { selectTable(null); setPropertiesOpen(true); }}
-                className="relative w-8 h-8 rounded-md flex items-center justify-center flex-shrink-0 hover:bg-accent transition-colors"
+                className="relative w-7 h-7 rounded-md flex items-center justify-center flex-shrink-0 hover:bg-accent transition-colors"
               >
                 {issues.length === 0 ? (
                   <CheckCircle2 className="w-4 h-4 text-emerald-500" />
@@ -165,17 +170,17 @@ export function Sidebar() {
 
   return (
     <aside className="w-72 border-r border-border bg-card flex flex-col h-full">
-      {/* App header — h-12 matches the toolbar so the border line runs flush across both */}
-      <div className="h-12 px-4 border-b border-border flex items-center gap-2.5 flex-shrink-0">
-        <AppLogo className="h-7 w-7 rounded-md flex-shrink-0" />
+      {/* App header — h-10 matches the toolbar so the border line runs flush across both */}
+      <div className="h-10 px-2 border-b border-border flex items-center gap-2.5 flex-shrink-0">
+        <AppLogo className="h-6 w-6 rounded-md flex-shrink-0" />
         <div className="min-w-0 flex-1 leading-tight">
           <h1 className="font-semibold text-sm tracking-tight truncate">{APP_NAME}</h1>
           <p className="text-[10px] text-muted-foreground truncate">{APP_TAGLINE}</p>
         </div>
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button variant="ghost" size="icon" className="h-10 w-10 flex-shrink-0" onClick={toggleSidebar}>
-              <PanelLeftClose className="w-5 h-5" />
+            <Button variant="ghost" size="icon" className="h-8 w-8 flex-shrink-0" onClick={toggleSidebar}>
+              <PanelLeftClose className="w-4 h-4" />
             </Button>
           </TooltipTrigger>
           <TooltipContent side="right">Collapse sidebar</TooltipContent>
@@ -183,14 +188,14 @@ export function Sidebar() {
       </div>
 
       {/* Diagram name row */}
-      <div className="px-3 py-2.5 border-b border-border flex items-center gap-1.5">
+      <div className="px-2 py-2.5 border-b border-border flex items-center gap-1.5">
         {editingDiagramName ? (
           <Input
             value={editValue}
             onChange={(e) => setEditValue(e.target.value)}
             onBlur={handleSaveRename}
             onKeyDown={(e) => e.key === 'Enter' && handleSaveRename()}
-            className="h-7 text-xs flex-1"
+            className="h-6 text-xs flex-1"
             autoFocus
           />
         ) : (
@@ -241,15 +246,28 @@ export function Sidebar() {
         </DropdownMenu>
       </div>
 
+      {/* Database */}
+      <div className="px-2 py-2 border-b border-border flex items-center justify-between gap-2">
+        <span className="text-xs text-muted-foreground">Database</span>
+        <Select value={dialect.id} onValueChange={(value) => setDatabaseType(value as DatabaseType)}>
+          <SelectTrigger className="w-40" aria-label="Database"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            {ALL_DIALECTS.map((d) => (
+              <SelectItem key={d.id} value={d.id} className="text-xs">{d.label}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+
       {/* Tables header */}
-      <div className="px-3 py-2.5">
+      <div className="px-2 py-2.5">
         <span className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
           Tables ({tables.length})
         </span>
       </div>
 
       {/* Search */}
-      <div className="px-3 pb-2">
+      <div className="px-2 pb-2">
         <div className="relative">
           <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <Input
@@ -257,7 +275,7 @@ export function Sidebar() {
             onChange={(e) => setSearch(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Escape' && search) { e.stopPropagation(); setSearch(''); } }}
             placeholder="Search tables, columns..."
-            className="h-7 pl-8 pr-7 text-xs"
+            className="h-6 pl-8 pr-7 text-xs"
           />
           {search && (
             <button
@@ -288,9 +306,11 @@ export function Sidebar() {
           <div className="space-y-1">
             {Object.entries(groupedTables).map(([schema, groupTables]) => (
               <div key={schema}>
-                <div className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
-                  {schema}
-                </div>
+                {schema && (
+                  <div className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
+                    {schema}
+                  </div>
+                )}
                 <div className="space-y-0">
                   {groupTables.map((table) => {
                     const tableIssues = issues.filter((i) => i.tableId === table.id);
@@ -422,8 +442,8 @@ function TableChip({
         <button
           onClick={onSelect}
           className={cn(
-            'relative w-8 h-8 rounded-md flex items-center justify-center text-[10px] font-mono font-semibold uppercase flex-shrink-0 transition-all',
-            isSelected ? 'ring-2 ring-primary' : 'ring-1 ring-transparent hover:ring-border'
+            'relative w-7 h-7 rounded-md flex items-center justify-center text-[10px] font-mono font-semibold uppercase flex-shrink-0 transition-all',
+            isSelected ? 'ring-1 ring-primary/70' : 'ring-1 ring-transparent hover:ring-border'
           )}
           style={{ backgroundColor: `${table.color ?? '#94a3b8'}26`, color: table.color ?? '#94a3b8' }}
         >
@@ -431,7 +451,7 @@ function TableChip({
           {(hasError || hasWarning) && (
             <span
               className={cn(
-                'absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full border-2 border-card',
+                'absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full border border-card',
                 hasError ? 'bg-destructive' : 'bg-amber-500'
               )}
             />
