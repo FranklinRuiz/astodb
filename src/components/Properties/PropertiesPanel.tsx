@@ -187,7 +187,7 @@ function TableProperties({ tableId }: { tableId: string }) {
       </div>
 
       <div className="pt-2 border-t border-border">
-        <Button variant="destructive" size="sm" onClick={handleDelete} className="w-full gap-2 bg-destructive/35 text-destructive dark:text-red-50 hover:bg-destructive/45">
+        <Button variant="destructive" size="sm" onClick={handleDelete} className="w-full h-7 gap-2">
           <Trash2 className="w-3.5 h-3.5" /> Delete Table
         </Button>
       </div>
@@ -502,11 +502,10 @@ function EdgeProperties({ edgeId }: { edgeId: string }) {
       </div>
 
       <div className="space-y-2">
-        {/* Secondary fill a step lighter than the panel, like VS Code's native secondary buttons. */}
-        <Button variant="secondary" size="sm" onClick={() => convertManyToManyRelation(edgeId)} className="w-full gap-2 bg-foreground/10 hover:bg-foreground/15">
+        <Button variant="outline" size="sm" onClick={() => convertManyToManyRelation(edgeId)} className="w-full h-7 gap-2 dark:bg-foreground/5 dark:hover:bg-foreground/10">
           <Table2 className="w-3.5 h-3.5" /> Generate junction table
         </Button>
-        <Button variant="destructive" size="sm" onClick={() => { deleteEdge(edgeId); selectEdge(null); }} className="w-full gap-2 bg-destructive/35 text-destructive dark:text-red-50 hover:bg-destructive/45">
+        <Button variant="destructive" size="sm" onClick={() => { deleteEdge(edgeId); selectEdge(null); }} className="w-full h-7 gap-2">
           <Trash2 className="w-3.5 h-3.5" /> Delete Relation
         </Button>
       </div>
