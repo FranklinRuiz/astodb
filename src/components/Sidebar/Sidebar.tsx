@@ -113,8 +113,8 @@ export function Sidebar() {
         <div className="flex-1 w-full min-h-0 flex flex-col items-center gap-1 py-2">
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon" className="h-8 w-8" onClick={toggleSidebar}>
-                <PanelLeftOpen className="w-4 h-4" />
+              <Button variant="ghost" size="icon" className="h-10 w-10" onClick={toggleSidebar}>
+                <PanelLeftOpen className="w-5 h-5" />
               </Button>
             </TooltipTrigger>
             <TooltipContent side="right">Expand sidebar</TooltipContent>
@@ -179,8 +179,8 @@ export function Sidebar() {
         </div>
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button variant="ghost" size="icon" className="h-8 w-8 flex-shrink-0" onClick={toggleSidebar}>
-              <PanelLeftClose className="w-4 h-4" />
+            <Button variant="ghost" size="icon" className="h-9 w-9 flex-shrink-0" onClick={toggleSidebar}>
+              <PanelLeftClose className="w-5 h-5" />
             </Button>
           </TooltipTrigger>
           <TooltipContent side="right">Collapse sidebar</TooltipContent>
